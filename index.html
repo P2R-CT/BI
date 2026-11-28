@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Analyse financière à partir des FEC, traitée localement dans le navigateur.">
+<meta name="theme-color" content="#4a5568">
+<title>Analyse financière - Autres dossiers</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/app.css">
+<style id="stVars"></style>
+</head>
+<body>
+<header class="app">
+  <img id="hdrCab" alt="Logo du cabinet" hidden>
+  <span class="vs" id="hdrCabSep" hidden></span>
+  <h1><small><span id="hdrCabNm"></span></small>Analyse financière - Autres dossiers</h1>
+  <img class="clh" id="hdrLogo" alt="" hidden><span class="co" id="hdrCo"></span>
+  <span class="sp"></span>
+  <div class="dos"><label>Dossier</label><select id="dosSel" title="Dossier courant"></select><button id="btnDosAdd" title="Créer un nouveau dossier">+ Ajouter</button><button class="danger" id="btnDosDel" title="Supprimer le dossier courant">Supprimer</button></div>
+  <span class="vs"></span>
+  <button id="btnExport" title="Télécharger une sauvegarde du dossier (.json)">Exporter le dossier</button>
+  <button id="btnImportJson" title="Recharger une sauvegarde .json">Importer un dossier</button>
+  <input type="file" id="fileJson" accept=".json" hidden>
+  <button class="danger" id="btnReset">Remise à zéro</button>
+  <button class="teal" id="btnPdf">Génération PDF</button>
+</header>
+<nav class="tabs" id="tabs">
+  <button data-t="societe" class="on">1. Société</button>
+  <button data-t="fec">2. Import FEC</button>
+  <button data-t="mapping">3. Mapping</button>
+  <button data-t="comments">4. Commentaires</button>
+  <span class="grp"></span>
+  <button data-t="cr">Compte de résultat N/N-1</button>
+  <button data-t="bilan">Bilan comparé</button>
+  <button data-t="graph">Graphiques</button>
+  <span class="grp"></span>
+  <button data-t="restit">Restitution / PDF</button>
+  <span class="grp"></span>
+  <button data-t="param">⚙ Paramétrage</button>
+  <button data-t="style">🎨 Style</button>
+</nav>
+<main>
+<!-- SOCIETE -->
+<section class="tab on" id="t-societe">
+  <div class="card"><h2>Logo du client</h2>
+    <div class="row" style="align-items:flex-start;gap:18px">
+      <div class="logo-prev" id="clientLogoPrev">Aucun logo</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="row"><button class="pri" id="btnLogo">Charger le logo (PNG, JPG, SVG)</button><button class="danger" id="btnLogoDel">Supprimer</button></div>
+        <input type="file" id="fileLogo" accept="image/png,image/jpeg,image/svg+xml,image/webp" hidden>
+        <span class="muted">Le logo apparaît sur la page de garde et dans l'en-tête de chaque diapositive. Il est conservé avec le dossier et effacé par la remise à zéro.</span>
+      </div>
+    </div>
+  </div>
+  <div class="card"><h2>Identification de la société</h2>
+    <div class="grid2" id="coForm"></div>
+  </div>
+</section>
+
+<!-- COMMENTAIRES -->
+<section class="tab" id="t-comments">
+  <div class="card"><h2>Commentaires de fin de présentation</h2>
+    <p class="muted">Une ligne = un point. Chaque bloc renseigné génère sa diapositive (sélection dans l'onglet Restitution / PDF).</p>
+    <div class="grid2">
+      <label class="f">Points en suspens<textarea data-co="suspens" rows="9"></textarea></label>
+      <label class="f">Remarques et améliorations<textarea data-co="remarques" rows="9"></textarea></label>
+      <label class="f">Nouveautés<textarea data-co="nouveautes" rows="9"></textarea></label>
+      <label class="f">Projets de l'exercice suivant (points numérotés)<textarea data-co="projets" rows="9"></textarea></label>
+    </div>
+  </div>
+</section>
+
+<!-- FEC -->
+<section class="tab" id="t-fec">
+  <div class="card"><h2>Chargement des FEC (N, N-1, N-2)</h2>
+    <div class="drop" id="dropFec">Déposez un ou plusieurs FEC ici (.txt / .csv, séparateur tabulation, | ou ;) ou cliquez pour parcourir<br><span class="muted">Le fichier est lu localement dans le navigateur ; seule la balance agrégée par compte est conservée.</span></div>
+    <input type="file" id="fileFec" multiple accept=".txt,.csv,.tsv,.fec" hidden>
+    <div id="fecMsg"></div>
+  </div>
+  <div class="card"><h2>Exercices chargés</h2><div id="fecList"></div></div>
+  <div class="card"><h2>Retraitement de la rémunération du dirigeant</h2>
+    <p class="muted">Comme dans Synthèse : les comptes de rémunération du dirigeant restent imputés en « Frais de personnel » ; les montants saisis ici (en positif pour une charge) sont reclassés en « Rémunération du dirigeant » / « Charges du dirigeant » et soustraits des frais de personnel. Les management fees sont imputés via le mapping.</p>
+    <div id="dirForm"></div>
+  </div>
+</section>
+
+<!-- MAPPING -->
+<section class="tab" id="t-mapping">
+  <div class="card"><h2>Mapping des comptes</h2>
+    <div class="row">
+      <input type="text" id="mapSearch" placeholder="Rechercher un compte ou libellé…" style="min-width:260px">
+      <select id="mapFilter">
+        <option value="all">Tous les comptes</option>
+        <option value="todo">À ajuster uniquement</option>
+        <option value="sug">Suggestions à valider</option>
+        <option value="force">Forcés manuellement</option>
+        <option value="cr">Comptes de gestion (6/7)</option>
+        <option value="bil">Comptes de bilan (1-5)</option>
+      </select>
+      <label class="row muted"><input type="checkbox" id="optSuggest"> Suggérer l'imputation des 70x / 622x d'après le libellé</label>
+      <span class="sp" style="flex:1"></span>
+      <button id="btnAcceptSug">Valider toutes les suggestions</button>
+    </div>
+    <div id="mapCtl"></div>
+    <div class="bulk" id="mapBulk"><b id="mapSelN">0</b>&nbsp;compte(s) coché(s) — imputer en :<select id="bulkCat" style="max-width:340px"></select><button class="pri" id="btnBulkApply">Appliquer aux lignes cochées</button><button id="btnBulkAuto">Rétablir l'imputation automatique</button><button id="btnBulkClear">Décocher tout</button></div>
+    <div class="scroll" style="margin-top:10px"><table class="t" id="mapTable"></table></div>
+  </div>
+</section>
+
+<!-- CR -->
+<section class="tab" id="t-cr">
+  <div class="card"><h2>Compte de résultat analytique comparé</h2>
+    <div class="row"><label class="row muted"><input type="checkbox" id="crAllAcc"> Déplier tous les comptes</label><label class="row muted"><input type="checkbox" id="crHideZero" checked> Masquer les lignes nulles</label><span class="muted">Cliquez sur une rubrique pour afficher les comptes. Cochez « Ch. var. » pour qualifier une charge d'exploitation de variable.</span><span class="sp" style="flex:1"></span><button class="teal" id="btnPdfCR" title="Compte de résultat analytique comparé N / N-1, rubriques non dépliées, sur une page A4">Générer PDF - CR</button></div>
+    <div id="crCtl"></div>
+    <div class="scroll" style="margin-top:10px;max-height:none"><table class="t" id="crTable"></table></div>
+  </div>
+  <div class="card"><h2>Soldes intermédiaires (présentation diaporama)</h2><div id="sigTable"></div></div>
+</section>
+
+<!-- BILAN -->
+<section class="tab" id="t-bilan">
+  <div class="card"><h2>Bilan synthétique comparé</h2><div class="row"><label class="row muted"><input type="checkbox" id="bilAllAcc"> Déplier tous les comptes</label><label class="row muted"><input type="checkbox" id="bilHideZero" checked> Masquer les postes nuls</label><span class="muted">Cliquez sur un poste pour afficher les comptes.</span></div><div id="bilanTable" style="margin-top:10px"></div></div>
+  <div class="card"><h2>Indicateurs de structure</h2><div id="bilanRatios"></div></div>
+  <div class="card"><h2>Colorimétrie des sections du bilan</h2>
+    <p class="muted">Couleur de chaque section du graphique de bilan (diapositive « Bilan N / N-1 » et aperçu ci-dessous). Sélecteur RVB ou saisie du code hexadécimal (#RRVVBB). Réglage propre au dossier courant (donnée client), conservé avec le dossier et inclus dans son export ; la couleur du texte (blanc / noir) s'adapte automatiquement à la teinte. Les sections non personnalisées suivent la palette de l'onglet Style ; une couleur modifiée ici (mention « personnalisée ») reste prioritaire sur la palette.</p>
+    <div class="row"><button id="btnBcolDef">Suivre la palette (supprimer les personnalisations)</button></div>
+    <div class="bcgrid" id="bilCol"></div>
+    <div class="bcprev" id="bilColPrev"></div>
+  </div>
+</section>
+
+<!-- GRAPH -->
+<section class="tab" id="t-graph">
+  <div class="card"><h2>Trésorerie quotidienne (solde cumulé des comptes « Bilan – Trésorerie »)</h2><div id="gTreso"></div></div>
+  <div class="card"><h2>Chiffre d'affaires mensuel</h2><div id="gMonthly"></div></div>
+  <div class="card"><h2>Évolution pluriannuelle</h2><div id="gTrend"></div></div>
+  <div class="card"><h2>Structure des charges d'exploitation (% du CA)</h2><div id="gStruct"></div></div>
+  <div class="card"><h2>Répartition du chiffre d'affaires</h2><div id="gCa"></div></div>
+</section>
+
+<!-- RESTITUTION -->
+<section class="tab" id="t-restit">
+  <div class="card"><h2>Composition du diaporama</h2>
+    <div class="slidechk" id="slideChk"></div>
+    <div class="row" style="margin-top:12px">
+      <button class="teal" id="btnPdf2">Génération PDF</button>
+      <span class="muted">La génération ouvre la fenêtre d'impression : choisissez « Enregistrer au format PDF ». Le format de page (16:9 paysage) et les arrière-plans sont réglés automatiquement ; si les couleurs n'apparaissent pas, cochez « Graphiques d'arrière-plan ».</span>
+    </div>
+  </div>
+  <div class="card preview" style="--sc:.62"><h2>Aperçu (commentaires éditables sous chaque diapositive)</h2><div id="preview"></div></div>
+</section>
+
+<!-- PARAMETRAGE -->
+<section class="tab" id="t-param">
+  <div class="card"><h2>Paramétrage du plan d'analyse</h2>
+    <p class="muted">Paramétrage propre au dossier courant (<b id="parDos"></b>) : rubriques du compte de résultat (libellé, catégorie, ordre), postes du bilan et règles d'imputation automatique. Tout nouveau dossier démarre avec le paramétrage d'origine (rubriques 1 à 45 et postes du bilan). Le paramétrage est conservé lors d'une remise à zéro et inclus dans l'export du dossier.</p>
+    <div class="row">
+      <button class="pri" id="btnParExp" title="Télécharger le paramétrage du dossier courant">Exporter le paramétrage (.json)</button>
+      <button id="btnParImp" title="Remplacer le paramétrage du dossier courant par un fichier .json">Importer un paramétrage (.json)</button>
+      <input type="file" id="fileParJson" accept=".json" hidden>
+      <button class="danger" id="btnParDef">Rétablir le paramétrage d'origine</button>
+    </div>
+    <div id="parMsg"></div>
+  </div>
+  <div class="card"><h2>Rubriques du compte de résultat</h2>
+    <p class="muted">La catégorie détermine la place de la rubrique dans le compte de résultat et dans les soldes intermédiaires (chiffre d'affaires, charges de fonctionnement, résultat d'exploitation, CAF…). <b>Ordre des catégories :</b> cliquez-glissez l'en-tête d'une catégorie (ou utilisez ses flèches) pour la déplacer avec toutes ses rubriques ; les catégories de produits se réordonnent entre elles, celles de charges entre elles, et l'impôt sur les sociétés reste en fin de compte de résultat. Les sous-totaux (total chiffre d'affaires net, charges d'exploitation, charges de personnel) suivent leur catégorie ; les soldes intermédiaires de gestion ne dépendent pas de l'ordre. <b>Ordre des rubriques :</b> cliquez-glissez une ligne (ou utilisez les flèches) ; déposer une rubrique dans une autre catégorie change sa catégorie (sauf rubriques verrouillées du dirigeant). Les rubriques « Frais de personnel », « Rémunération du dirigeant » et « Charges du dirigeant » restent dans les charges de personnel : la rémunération et les charges du dirigeant sont saisies par exercice dans l'onglet 2. Import FEC et soustraites des frais de personnel. Supprimer une rubrique supprime aussi les règles et imputations forcées qui la visent (les comptes concernés repassent en imputation automatique).</p>
+    <div class="row" style="margin-bottom:8px"><button class="mini" id="parCatDef" title="Remettre les catégories dans l'ordre d'origine (l'ordre des rubriques est conservé)">Rétablir l'ordre d'origine des catégories</button></div>
+    <div id="parRub"></div>
+  </div>
+  <div class="card"><h2>Postes du bilan</h2>
+    <p class="muted">Le traitement indique la section du bilan synthétique alimentée par les comptes imputés au poste (selon leur sens débiteur ou créditeur). Les comptes de classe 5 imputés sur un poste de traitement « Trésorerie » alimentent la courbe de trésorerie quotidienne. L'ordre est celui des listes d'imputation ; cliquez-glissez une ligne (ou utilisez les flèches) pour le modifier.</p>
+    <div id="parBil"></div>
+  </div>
+  <div class="card"><h2>Règles d'imputation automatique</h2>
+    <p class="muted">Chaque compte est imputé selon la règle dont le préfixe est le plus long parmi celles qui lui correspondent (ex. 6135 l'emporte sur 61). Les comptes hors classes 1 à 7 sont exclus de l'analyse. Une imputation forcée dans l'onglet Mapping reste prioritaire.</p>
+    <div class="row"><input type="text" id="parTest" placeholder="Tester un n° de compte…" style="min-width:220px"><span id="parTestRes" class="muted"></span></div>
+    <div class="scroll" style="margin-top:10px"><div id="parRules"></div></div>
+  </div>
+</section>
+<!-- STYLE -->
+<section class="tab" id="t-style">
+  <div class="card"><h2>Paramétrage du cabinet</h2>
+    <p class="muted">Dénomination, logo, palette des sorties PDF et table des ratios sectoriels du cabinet. Ces données sont enregistrées dans ce navigateur uniquement, indépendamment des dossiers clients, et ne figurent jamais dans le code publié : l'export ou l'import d'un dossier ne les modifie pas. Exportez-les pour les installer sur un autre poste.</p>
+    <div class="cabgrid">
+      <div>
+        <label class="f">Dénomination du cabinet<input type="text" id="cabNm" maxlength="120" autocomplete="off" spellcheck="false"></label>
+        <span class="muted">Affichée dans l'en-tête de l'application, le titre de la fenêtre, le pied des diapositives et du PDF du compte de résultat. 120 caractères au plus.</span>
+      </div>
+      <div>
+        <h3>Logo du cabinet</h3>
+        <div class="cablogo" id="cabLogoPrev"></div>
+        <div class="row"><button class="pri" id="btnCabLogo">Charger / remplacer le logo</button><button class="danger" id="btnCabLogoDel">Supprimer le logo</button></div>
+        <input type="file" id="fileCabLogo" accept="image/png,image/jpeg,image/webp" hidden>
+        <span class="muted">PNG, JPEG ou WebP, 2,0 Mo maximum. Par sécurité, l'image est contrôlée (signature, dimensions), décodée puis ré-encodée en PNG (800 × 600 px au plus) : seuls les pixels sont conservés. Les SVG ne sont pas acceptés. Le logo figure sur la page de garde, l'en-tête des diapositives et du PDF du compte de résultat.</span>
+      </div>
+    </div>
+    <h3>Export / import du paramétrage cabinet</h3>
+    <div class="row">
+      <button class="pri" id="btnCabExp" title="Télécharger le paramétrage cabinet (.json)">Exporter le paramétrage cabinet</button>
+      <button id="btnCabImp" title="Remplacer le paramétrage cabinet par un fichier .json">Importer un paramétrage cabinet</button>
+      <input type="file" id="fileCabJson" accept=".json,application/json" hidden>
+      <button class="danger" id="btnCabNeutral">Rétablir le paramétrage neutre</button>
+    </div>
+    <p class="muted" id="cabFileInfo"></p>
+    <div id="stMsg"></div>
+  </div>
+  <div class="card"><h2>Palette des sorties PDF</h2>
+    <p class="muted">Couleurs appliquées au PDF « Générer PDF - CR » et à la restitution PDF (diaporama et son aperçu) ; la couleur principale donne aussi la teinte d'accent de l'interface. Donnée cabinet, conservée dans ce navigateur pour tous les dossiers et incluse dans l'export du paramétrage cabinet. Les couleurs des sections du bilan personnalisées dans l'onglet Bilan comparé (propres à chaque dossier) restent prioritaires sur la palette ; les autres sections suivent la couleur principale de la restitution.</p>
+    <div class="row">
+      <label class="row muted">Couleur de base <input type="color" id="stBase" value="#4a5568" style="width:44px;height:30px;padding:0;border:1px solid var(--line);border-radius:6px"></label>
+      <button class="pri" id="btnStDerive">Décliner toute la palette à partir de cette couleur</button>
+      <button id="btnStDef">Rétablir la palette neutre</button>
+    </div>
+    <p class="muted" style="margin-top:6px">La déclinaison transpose la teinte de base sur toutes les couleurs de la charte (en conservant les contrastes clair / foncé) ; les textes, le noir et les couleurs favorable / défavorable sont conservés. Chaque couleur reste ensuite ajustable ci-dessous.</p>
+  </div>
+  <div class="card"><h2>Compte de résultat – « Générer PDF - CR »</h2>
+    <div class="row"><label class="row muted"><input type="checkbox" id="stCrSep"> Lignes séparatrices entre les lignes du tableau</label></div>
+    <div class="stgrid" id="stCr"></div>
+    <h3>Aperçu</h3><div class="stprev"><div class="a4wrap" id="stCrPrev"></div></div>
+  </div>
+  <div class="card"><h2>Restitution PDF (diaporama)</h2>
+    <div class="stgrid" id="stSl"></div>
+    <h3>Aperçu</h3><div class="stprev" id="stSlPrev" style="--sc:.42"></div>
+  </div>
+</section>
+</main>
+<div id="printRoot"></div>
+
+<script src="js/app.js"></script>
+</body>
+</html>

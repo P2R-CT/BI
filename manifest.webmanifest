@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "Analyse financière - Autres dossiers",
+  "short_name": "Analyse financière",
+  "description": "Analyse financière à partir des FEC : compte de résultat, bilan, graphiques et restitution PDF. Données traitées localement dans le navigateur.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f5f6",
+  "theme_color": "#4a5568",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
