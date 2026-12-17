@@ -9,7 +9,9 @@
 <meta name="theme-color" content="#4a5568">
 <title>Analyse financière - Autres dossiers</title>
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="css/app.css">
 <style id="stVars"></style>
@@ -37,6 +39,7 @@
   <span class="grp"></span>
   <button data-t="cr">Compte de résultat N/N-1</button>
   <button data-t="bilan">Bilan comparé</button>
+  <button data-t="ratios">Ratios libres</button>
   <button data-t="graph">Graphiques</button>
   <span class="grp"></span>
   <button data-t="restit">Restitution / PDF</button>
@@ -134,6 +137,15 @@
   </div>
 </section>
 
+<!-- RATIOS LIBRES -->
+<section class="tab" id="t-ratios">
+  <div class="card"><h2>Ratios libres</h2>
+    <p class="muted">Chaque tuile calcule un indicateur personnalisé pour chaque exercice chargé : enchaînez des opérandes (rubrique, cumul de la structure du compte de résultat, somme de rubriques et/ou de cumuls, indicateur calculé ou constante) avec les opérations + − × ÷, évaluées de gauche à droite (exemple : [22 – Honoraires] ÷ [Cumul – Total chiffre d'affaires net] = poids des honoraires en % du CA). Rubriques et cumuls sont pris en valeur naturelle (produits et charges positifs). Les tuiles sont conservées avec le dossier (incluses dans l'export) et peuvent être ajoutées au diaporama dans l'onglet Restitution / PDF.</p>
+    <div class="row"><label class="row muted">Modèle <select id="tileModel"></select></label><button class="pri" id="tileAdd">+ Nouvelle tuile</button><span class="muted" id="tileCount"></span></div>
+  </div>
+  <div id="tileGrid"></div>
+</section>
+
 <!-- GRAPH -->
 <section class="tab" id="t-graph">
   <div class="card"><h2>Trésorerie quotidienne (solde cumulé des comptes « Bilan – Trésorerie »)</h2><div id="gTreso"></div></div>
@@ -145,14 +157,18 @@
 
 <!-- RESTITUTION -->
 <section class="tab" id="t-restit">
-  <div class="card"><h2>Composition du diaporama</h2>
-    <div class="slidechk" id="slideChk"></div>
+  <div class="subtabs" id="restSub"><button data-rs="comp" class="on">Composition</button><button data-rs="prev">Prévisualisation</button></div>
+  <div class="card" id="rs-comp"><h2>Composition du diaporama</h2>
+    <p class="muted">Cochez les diapositives à inclure et cliquez-glissez une ligne (ou utilisez les flèches) pour modifier l'ordre. Les tuiles de l'onglet « Ratios libres » sont ajoutées automatiquement à la liste. La composition est conservée avec le dossier.</p>
+    <ol class="slist" id="slideList"></ol>
     <div class="row" style="margin-top:12px">
-      <button class="teal" id="btnPdf2">Génération PDF</button>
-      <span class="muted">La génération ouvre la fenêtre d'impression : choisissez « Enregistrer au format PDF ». Le format de page (16:9 paysage) et les arrière-plans sont réglés automatiquement ; si les couleurs n'apparaissent pas, cochez « Graphiques d'arrière-plan ».</span>
+      <button class="danger" id="slideDef">Retour à la présentation par défaut</button><span class="muted" id="slideDefInfo"></span>
+      <span style="flex:1"></span>
+      <button class="teal" id="btnPdf2">Générer PDF</button>
     </div>
+    <p class="muted">La génération ouvre la fenêtre d'impression : choisissez « Enregistrer au format PDF ». Le format de page (16:9 paysage) et les arrière-plans sont réglés automatiquement ; si les couleurs n'apparaissent pas, cochez « Graphiques d'arrière-plan ».</p>
   </div>
-  <div class="card preview" style="--sc:.62"><h2>Aperçu (commentaires éditables sous chaque diapositive)</h2><div id="preview"></div></div>
+  <div class="card preview" id="rs-prev" style="--sc:.62" hidden><h2>Prévisualisation (commentaires éditables sous chaque diapositive)</h2><div id="preview"></div></div>
 </section>
 
 <!-- PARAMETRAGE -->
@@ -171,6 +187,10 @@
     <p class="muted">La catégorie détermine la place de la rubrique dans le compte de résultat et dans les soldes intermédiaires (chiffre d'affaires, charges de fonctionnement, résultat d'exploitation, CAF…). <b>Ordre des catégories :</b> cliquez-glissez l'en-tête d'une catégorie (ou utilisez ses flèches) pour la déplacer avec toutes ses rubriques ; les catégories de produits se réordonnent entre elles, celles de charges entre elles, et l'impôt sur les sociétés reste en fin de compte de résultat. Les sous-totaux (total chiffre d'affaires net, charges d'exploitation, charges de personnel) suivent leur catégorie ; les soldes intermédiaires de gestion ne dépendent pas de l'ordre. <b>Ordre des rubriques :</b> cliquez-glissez une ligne (ou utilisez les flèches) ; déposer une rubrique dans une autre catégorie change sa catégorie (sauf rubriques verrouillées du dirigeant). Les rubriques « Frais de personnel », « Rémunération du dirigeant » et « Charges du dirigeant » restent dans les charges de personnel : la rémunération et les charges du dirigeant sont saisies par exercice dans l'onglet 2. Import FEC et soustraites des frais de personnel. Supprimer une rubrique supprime aussi les règles et imputations forcées qui la visent (les comptes concernés repassent en imputation automatique).</p>
     <div class="row" style="margin-bottom:8px"><button class="mini" id="parCatDef" title="Remettre les catégories dans l'ordre d'origine (l'ordre des rubriques est conservé)">Rétablir l'ordre d'origine des catégories</button></div>
     <div id="parRub"></div>
+  </div>
+  <div class="card"><h2>Structure de la restitution du compte de résultat (glisser-déposer)</h2>
+    <p class="muted">Présentation de l'onglet « Compte de résultat N/N-1 » et du PDF « Générer PDF - CR ». Cliquez-glissez une ligne (ou utilisez les flèches) pour la placer où vous le souhaitez. <b>Rubrique</b> : ligne de rubrique (sa nature produit / charge dépend de sa catégorie). <b>Cumul</b> : somme signée de rubriques et/ou d'autres cumuls (bouton « Composantes »), présentée en sous-total ou en résultat. <b>Titre</b> et <b>espace</b> : mise en forme. <b>Calculé</b> : charges d'exploitation fixes (charges de fonctionnement non cochées « Ch. var. »). Les soldes intermédiaires, les ratios et le diaporama ne dépendent pas de cette structure. Les cumuls sont utilisables dans l'onglet « Ratios libres ».</p>
+    <div id="parLay"></div>
   </div>
   <div class="card"><h2>Postes du bilan</h2>
     <p class="muted">Le traitement indique la section du bilan synthétique alimentée par les comptes imputés au poste (selon leur sens débiteur ou créditeur). Les comptes de classe 5 imputés sur un poste de traitement « Trésorerie » alimentent la courbe de trésorerie quotidienne. L'ordre est celui des listes d'imputation ; cliquez-glissez une ligne (ou utilisez les flèches) pour le modifier.</p>
@@ -231,6 +251,7 @@
 </main>
 <div id="printRoot"></div>
 
+<noscript><p style="padding:20px">Cette application nécessite JavaScript.</p></noscript>
 <script src="js/app.js"></script>
 </body>
 </html>

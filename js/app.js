@@ -27,7 +27,48 @@ const CAT_FIX='IS';
 function normCats(a){ const seen=new Set(), o=[]; (Array.isArray(a)?a:[]).forEach(k=>{k=String(k); if(CAT_LBL[k]&&!seen.has(k)){seen.add(k);o.push(k);}});
   CATS.forEach(([k])=>{ if(!seen.has(k)) o.push(k); });
   return [...o.filter(k=>!CAT_CH[k]), ...o.filter(k=>CAT_CH[k]&&k!==CAT_FIX), CAT_FIX]; }
-function defaultPlan(){return {cats:normCats(),rub:Array.from({length:45},(_,i)=>({c:String(i+1),l:RUB_DEF[i+1],cat:rubDefCat(i+1)})),bil:BIL_DEF.map(([c,l,t])=>({c,l,t})),rules:RULES_DEF.map(r=>r.slice())};}
+/* Structure de restitution du compte de résultat (layout) : null = présentation par défaut (déduite de l'ordre des catégories et des rubriques).
+   Éléments : rub (rubrique), cum (cumul signé de rubriques et/ou d'autres cumuls, en valeur « naturelle » : produits et charges positifs),
+   ttl (titre), blank (espace, sz = 1 ou 0,5), fix (ligne calculée « Charges d'exploitation fixes »). */
+const LAY_T=['rub','cum','ttl','blank','fix'];
+const lid=()=>'L'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+function defaultLayout(byCat,cats){
+  const ord=cats.map(c=>c[0]), all=ks=>ks.flatMap(k=>byCat[k]||[]), L=[]; let nb=0;
+  const PROD=ord.filter(k=>!CAT_CH[k]), CHG=ord.filter(k=>CAT_CH[k]&&k!==CAT_FIX);
+  const cum=(id,l,codes,st,sg=1,extra=[])=>({id,t:'cum',l,st,comp:extra.concat(codes.map(c=>['r:'+c,sg]))});
+  const blank=sz=>({id:'d_b'+(++nb),t:'blank',sz});
+  // sous-totaux et espacements rattachés à chaque catégorie : ils la suivent quel que soit l'ordre paramétré (identique à la présentation historique)
+  const AFTER={CA:()=>[cum('d_ca',"Total chiffre d'affaires net",all(['CA']),'tot')],
+    EXT:()=>[cum('d_ext',"Charges d'exploitation",all(['EXT']),'tot'),{id:'d_fix',t:'fix'},blank(1)],
+    IMP:()=>[blank(.5)], PERS:()=>[cum('d_pers','Total charges de personnel (y.c. dirigeant & fees)',all(['PERS']),'tot'),blank(1)],
+    GEST:()=>[blank(.5)], CESS_C:()=>[blank(.5)], EXC_C:()=>[blank(1)]};
+  const blk=k=>{ (byCat[k]||[]).forEach(c=>L.push({id:'R'+c,t:'rub',c})); if(AFTER[k]) L.push(...AFTER[k]()); };
+  L.push({id:'d_hp',t:'ttl',l:'PRODUITS'}); PROD.forEach(blk); L.push(cum('d_prod','Total produits',all(PROD),'tot'),blank(1));
+  L.push({id:'d_hc',t:'ttl',l:"CHARGES D'EXPLOITATION"}); CHG.forEach(blk); L.push(blank(1));
+  L.push({id:'d_rai',t:'cum',l:'Résultat avant impôt',st:'res',comp:all(PROD).map(c=>['r:'+c,1]).concat(all(CHG).map(c=>['r:'+c,-1]))});
+  (byCat[CAT_FIX]||[]).forEach(c=>L.push({id:'R'+c,t:'rub',c}));
+  L.push(cum('d_rnet','Résultat net',all([CAT_FIX]),'res',-1,[['k:d_rai',1]]));
+  return L; }
+/* Insère une rubrique absente d'une structure personnalisée : après la dernière rubrique de la même catégorie, sinon avant le premier résultat */
+function layInsertRub(layout,rubList,c){ const cat=(rubList.find(r=>r.c===c)||{}).cat; let at=-1;
+  layout.forEach((x,i)=>{ if(x.t==='rub'){ const r=rubList.find(y=>y.c===x.c); if(r&&r.cat===cat) at=i; } });
+  if(at<0){ at=layout.findIndex(x=>x.t==='cum'&&x.st==='res')-1; if(at<-1) at=layout.length-1; }
+  layout.splice(at+1,0,{id:lid(),t:'rub',c}); }
+function normLayout(a,rub){
+  if(!Array.isArray(a)) return null; const rs=new Set(rub.map(r=>r.c)), ids=new Set(), seenR=new Set(), L=[];
+  a.slice(0,600).forEach(x=>{ if(!x||typeof x!=='object'||!LAY_T.includes(x.t)) return;
+    let id=String(x.id??''); if(!/^[A-Za-z0-9_\-]{1,40}$/.test(id)||ids.has(id)) id=lid(); ids.add(id);
+    const lbl=v=>String(v??'').replace(/[\u0000-\u001F]/g,' ').trim().slice(0,200);
+    if(x.t==='rub'){ const c=String(x.c??''); if(!rs.has(c)||seenR.has(c)) return; seenR.add(c); L.push({id,t:'rub',c}); }
+    else if(x.t==='cum') L.push({id,t:'cum',l:lbl(x.l)||'Cumul',st:(x.st==='res'||x.hl===true)?'res':'tot',comp:Array.isArray(x.comp)?x.comp.filter(y=>Array.isArray(y)&&typeof y[0]==='string').slice(0,300).map(y=>[y[0],+y[1]<0?-1:1]):[]});
+    else if(x.t==='ttl') L.push({id,t:'ttl',l:lbl(x.l)});
+    else if(x.t==='blank') L.push({id,t:'blank',sz:+x.sz===0.5?0.5:1});
+    else if(!L.some(y=>y.t==='fix')) L.push({id,t:'fix'}); });
+  rub.forEach(r=>{ if(!seenR.has(r.c)) layInsertRub(L,rub,r.c); }); // toute rubrique figure dans la structure
+  const cum=new Set(L.filter(x=>x.t==='cum').map(x=>x.id));
+  L.forEach(x=>{ if(x.t!=='cum') return; const s=new Set(); x.comp=x.comp.filter(([k])=>{ if(s.has(k)) return false; s.add(k); return k.startsWith('r:')?rs.has(k.slice(2)):(k.startsWith('k:')&&cum.has(k.slice(2))&&k.slice(2)!==x.id); }); });
+  return L; }
+function defaultPlan(){return {cats:normCats(),rub:Array.from({length:45},(_,i)=>({c:String(i+1),l:RUB_DEF[i+1],cat:rubDefCat(i+1)})),bil:BIL_DEF.map(([c,l,t])=>({c,l,t})),rules:RULES_DEF.map(r=>r.slice()),layout:null};}
 function normalizePlan(p){
   if(!p||!Array.isArray(p.rub)||!Array.isArray(p.bil)||!Array.isArray(p.rules)) return null;
   const def=defaultPlan(), seen=new Set(), rub=[];
@@ -37,15 +78,33 @@ function normalizePlan(p){
   p.bil.forEach(b=>{ if(!b) return; const c=String(b.c??'').trim(); if(!c||/^\d+$/.test(c)||c in SPECIAL||bs.has(c)) return; bs.add(c); bil.push({c,l:String(b.l??'').trim().replace(/^Bilan – /,'')||c,t:BTYPES[b.t]?b.t:'DIV'}); });
   const ps=new Set(), rules=[];
   p.rules.forEach(x=>{ if(!Array.isArray(x)) return; const px=String(x[0]??'').trim(), c=String(x[1]??'').trim(); if(!/^\d+$/.test(px)||!c||NOMAP.has(c)||ps.has(px)) return; ps.add(px); rules.push([px,c]); });
-  return {cats:normCats(p.cats),rub,bil,rules};
+  return {cats:normCats(p.cats),rub,bil,rules,layout:normLayout(p.layout,rub)};
 }
 /* Index du paramétrage du dossier courant (recalculé après chaque modification) */
 let PL=null;
+const CATC=new Map(); // imputations des comptes mémorisées jusqu'à la prochaine modification (invalidate)
 function pl(){ if(PL) return PL; const p=D.plan; if(!Array.isArray(p.cats)||p.cats.length!==CATS.length) p.cats=normCats(p.cats); const rub={}, byCat={}, bil={}; CATS.forEach(c=>byCat[c[0]]=[]);
   p.rub.forEach(r=>{rub[r.c]=r; byCat[r.cat].push(r.c);}); p.bil.forEach(b=>bil[b.c]=b);
   const rules=p.rules.filter(([px,c])=>rub[c]||bil[c]||c in SPECIAL).sort((a,b)=>b[0].length-a[0].length);
   const cats=p.cats.map(k=>CATS.find(c=>c[0]===k)); // catégories dans l'ordre paramétré [code, libellé, sens]
-  return PL={rub,byCat,bil,rules,cats}; }
+  const layout=Array.isArray(p.layout)?p.layout:defaultLayout(byCat,cats), lay={}; layout.forEach(x=>lay[x.id]=x);
+  return PL={rub,byCat,bil,rules,cats,layout,lay,coefs:{}}; }
+/* Coefficients effectifs (cumuls imbriqués développés) des rubriques d'un cumul, en valeur naturelle */
+function cumCoefs(id){ const P=pl(); if(P.coefs[id]) return P.coefs[id]; const co={};
+  const go=(ref,m,busy)=>{ if(ref.startsWith('r:')){ const c=ref.slice(2); if(P.rub[c]) co[c]=(co[c]||0)+m; return; }
+    const k=ref.slice(2), x=P.lay[k]; if(!x||x.t!=='cum'||busy.has(k)) return; busy.add(k); (x.comp||[]).forEach(([r,s])=>go(r,m*s,busy)); busy.delete(k); };
+  go('k:'+id,1,new Set()); return P.coefs[id]=co; }
+const natSign=c=>{ const r=pl().rub[c]; return r&&CAT_CH[r.cat]?-1:1; }; // valeur naturelle : produits et charges positifs
+/* Lignes du compte de résultat dans l'ordre de la structure : r (rubrique), tot / res (cumul), h (titre), sp (espace), fix */
+function crStructure(){ const P=pl();
+  return P.layout.map(x=>{
+    if(x.t==='rub') return P.rub[x.c]?{t:'r',c:x.c,ch:CAT_CH[P.rub[x.c].cat]?1:0}:null;
+    if(x.t==='cum'){ const co=cumCoefs(x.id); let f=0; for(const c in co) f+=co[c]*natSign(c); return {t:x.st==='res'?'res':'tot',l:x.l,co,ch:f<0?1:0}; }
+    if(x.t==='ttl') return {t:'h',l:x.l};
+    if(x.t==='blank') return {t:'sp',sz:x.sz};
+    return {t:'fix'}; }).filter(Boolean); }
+/* Valeur d'une ligne du compte de résultat pour un exercice calculé (valeur naturelle pour rubriques et cumuls) */
+function crVal(c,row){ if(row.t==='r') return natSign(row.c)*(c.v[row.c]||0); let v=0; for(const k in row.co) v+=row.co[k]*natSign(k)*(c.v[k]||0); return v; }
 const RUBL=c=>(pl().rub[c]||{}).l||'';
 const isCA=c=>{const r=pl().rub[c]; return !!r&&r.cat==='CA';};
 const commL=()=>RUBL('19')||'Commissions agents commerciaux';
@@ -57,6 +116,12 @@ const SLIDES = [
  ['sig','Ratios d\'activité (SIG N / N-1)'],['fonct','Charges de fonctionnement'],['ext','Charges externes (détail)'],['perso','Charges de personnel'],['exploit','Charges d\'exploitation'],['caf','Capacité d\'autofinancement'],
  ['trend','Évolution pluriannuelle (N-2 → N)'],
  ['suspens','Points en suspens'],['remarques','Remarques et améliorations'],['nouveautes','Nouveautés'],['projets','Projets']];
+/* Ratios libres : opérations, types d'opérandes, formats et graphiques des tuiles */
+const TOPS={'+':'Plus','-':'Moins','*':'Multiplier','/':'Diviser'}, TOPS_S={'+':'+','-':'−','*':'×','/':'÷'};
+const TTYPES={r:'Rubrique',k:'Cumul',sum:'Somme',i:'Indicateur',c:'Constante'};
+const TFMT={pct:'Pourcentage (%)',eur:'Montant (€)',dec:'Coefficient (2 décimales)',days:'Nombre de jours'};
+const TCHART={auto:'Automatique',years:'Comparaison des exercices',comp:'Composantes du calcul par exercice',weights:"Poids relatifs des composantes d'une somme",none:'Aucun graphique'};
+const TILE_MAX=60, TERM_MAX=20;
 /* ======================= ÉTAT & PERSISTANCE ======================= */
 /* Sections du graphique de bilan (couleurs personnalisables par dossier : donnée client) */
 const BCOL_DEF={immo:'#4A5568',stock:'#6D7482',clients:'#929395',autresCre:'#BEC0C2',treso:'#969AA1',glA:'#DDDEE0',seqA:'#E4E5E6',cp:'#4A5568',prov:'#5C6575',emp:'#6D7482',cca:'#848991',four:'#929395',autresDet:'#BEC0C2',glP:'#DDDEE0',seqP:'#E4E5E6'};
@@ -65,7 +130,7 @@ const BCOL_A=['immo','stock','clients','autresCre','treso','glA','seqA'], BCOL_P
 const K_DATA='bi_autdos_data_v1', K_IDX='bi_autdos_index_v1', K_DOS='bi_autdos_dos_';
 function blankData(){return {company:{name:'',forme:'',activite:'',adresse:'',cpville:'',franchise:'',creation:'',premiereCloture:'',presentateur:'',dateEntretien:'',suspens:'',remarques:'',nouveautes:'',projets:'',logo:''},
   dirEx:{}, exercises:[], overrides:{}, accepted:{},
-  options:{suggest:true,slides:Object.fromEntries(SLIDES.map(s=>[s[0],true])),varCh:{19:true,20:true},tvaFour:20}, comments:{}, plan:defaultPlan(), bcol:{}};}
+  options:{suggest:true,slides:Object.fromEntries(SLIDES.map(s=>[s[0],true])),slideOrder:null,varCh:{19:true,20:true},tvaFour:20}, comments:{}, plan:defaultPlan(), bcol:{}, tiles:[]};}
 function normalize(x){ const d=Object.assign(blankData(),x||{}); const b=blankData();
   d.options=Object.assign(b.options,d.options||{}); d.options.slides=Object.assign(b.options.slides,d.options.slides||{});
   d.company=Object.assign(b.company,d.company||{});
@@ -73,8 +138,13 @@ function normalize(x){ const d=Object.assign(blankData(),x||{}); const b=blankDa
   if(!x||!x.dirEx||typeof x.dirEx!=='object'){ d.dirEx={}; const old=d.dir||{}; (d.exercises||[]).forEach(e=>{const o=e.slot&&old[e.slot]; if(e.end&&o&&((+o.rem||0)||(+o.ch||0))) d.dirEx[e.end]={rem:+o.rem||0,ch:+o.ch||0};}); }
   delete d.dir;
   d.plan=normalizePlan(d.plan)||defaultPlan(); delete d.options.population; delete d.options.tranche; delete d.options.slot; delete d.options.cntJx;
-  (d.exercises||[]).forEach(e=>{delete e.cnt706; delete e.ecrNum;});
+  // contrôle des exercices et du logo client issus d'un fichier importé (dates AAAAMMJJ, balance sous forme d'objet, image en data URL)
+  d.exercises=(Array.isArray(d.exercises)?d.exercises:[]).filter(e=>e&&typeof e==='object'&&/^\d{8}$/.test(e.start)&&/^\d{8}$/.test(e.end)&&e.acc&&typeof e.acc==='object'&&!Array.isArray(e.acc));
+  d.exercises.forEach(e=>{delete e.cnt706; delete e.ecrNum; e.id=String(e.id??newId()).replace(/[^\w.\-]/g,'').slice(0,60)||newId(); e.file=String(e.file??''); if(!SLOTS.includes(e.slot)) e.slot=null; if(!e.monthly||typeof e.monthly!=='object') e.monthly={};});
+  if(typeof d.company.logo!=='string'||(d.company.logo&&!/^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+=*$/.test(d.company.logo))) d.company.logo='';
   const bc0=(x&&x.bcol&&typeof x.bcol==='object')?x.bcol:{}; d.bcol={}; for(const k in BCOL_DEF){const v=bc0[k]; if(typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)) d.bcol[k]=v.toLowerCase();}
+  d.tiles=normTiles(x&&x.tiles);
+  const so=d.options.slideOrder; d.options.slideOrder=Array.isArray(so)?[...new Set(so.filter(v=>typeof v==='string'&&v.length<=40))].slice(0,200):null;
   return d; }
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 let IDX=null; try{IDX=JSON.parse(localStorage.getItem(K_IDX)||'null');}catch(e){}
@@ -106,7 +176,7 @@ const pct=(v,d=1)=>(v==null||!isFinite(v))?'–':((Math.abs(v)<0.5*Math.pow(10,-
 const pts=v=>(v==null||!isFinite(v))?'–':(Math.abs(v)<0.0005?'0,0 pt':(v>0?'+':'')+(v*100).toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1})+' pt');
 const sgn=v=>(v>0?'+':'')+eur(v);
 const div=(a,b)=>b?a/b:null;
-const fmtDate=s=>s?s.slice(6,8)+'/'+s.slice(4,6)+'/'+s.slice(0,4):'';
+const fmtDate=s=>s?esc(s.slice(6,8)+'/'+s.slice(4,6)+'/'+s.slice(0,4)):'';
 const isoToFr=s=>s?s.split('-').reverse().join('/'):'';
 
 /* ======================= MAPPING ======================= */
@@ -130,7 +200,7 @@ function autoCat(num,lib){
       return {cat:c,st:c==='MANUEL'?'man':'auto'};}}
   return {cat:'MANUEL',st:'man'};
 }
-function catOf(num,lib){ const o=D.overrides[num]; if(o&&validCat(o)) return {cat:o,st:'force'}; return autoCat(num,lib); }
+function catOf(num,lib){ const k=num+'\u0001'+(lib||''); let r=CATC.get(k); if(!r){ const o=D.overrides[num]; r=(o&&validCat(o))?{cat:o,st:'force'}:autoCat(num,lib); CATC.set(k,r); } return r; }
 
 /* ======================= FEC ======================= */
 function decode(buf){ try{return new TextDecoder('utf-8',{fatal:true}).decode(buf);}catch(e){return new TextDecoder('windows-1252').decode(buf);} }
@@ -173,11 +243,11 @@ function reassignSlots(){
   ex.forEach(e=>{ if(!e.manualSlot){ e.slot=free.shift()||null; } });
 }
 function exOf(slot){ return D.exercises.find(e=>e.slot===slot)||null; }
-function yearLbl(slot){ const e=exOf(slot); return e? e.end.slice(0,4) : SLOTLBL[slot]; }
+function yearLbl(slot){ const e=exOf(slot); return e? e.end.slice(0,4) : SLOTLBL[slot]; } // date contrôlée à l'import (AAAAMMJJ)
 
 /* ======================= CALCULS ======================= */
 const cache=new Map();
-function invalidate(){cache.clear(); PL=null;}
+function invalidate(){cache.clear(); CATC.clear(); PL=null;}
 function compute(slot){
   if(cache.has(slot)) return cache.get(slot);
   const e=exOf(slot); if(!e){cache.set(slot,null);return null;}
@@ -361,8 +431,8 @@ function renderDir(){
   if(!ex.length&&!orph.length){ $('#dirForm').innerHTML='<p class="muted">Chargez au moins un FEC pour saisir le retraitement.</p>'; return; }
   let h='<table class="t" style="max-width:900px"><tr><th>Exercice clos le</th><th>Rang</th><th>Rémunération du dirigeant (€)</th><th>Charges du dirigeant (€)</th><th>Total retraité</th></tr>';
   ex.forEach(e=>{const d=D.dirEx[e.end]||{}; h+=`<tr><td>${fmtDate(e.end)}</td><td>${e.slot?SLOTLBL[e.slot]:'<span class="muted">non analysé</span>'}</td>
-   <td><input type="number" step="1" data-dir="${e.end}" data-k="rem" value="${d.rem||''}" style="width:150px"></td><td><input type="number" step="1" data-dir="${e.end}" data-k="ch" value="${d.ch||''}" style="width:150px"></td><td>${eur((+d.rem||0)+(+d.ch||0))}</td></tr>`;});
-  orph.forEach(k=>{const d=D.dirEx[k]; h+=`<tr class="sub"><td>${fmtDate(k)}</td><td><span class="muted">FEC non chargé</span></td><td>${eur(+d.rem||0)}</td><td>${eur(+d.ch||0)}</td><td>${eur((+d.rem||0)+(+d.ch||0))} <button data-dirdel="${k}" style="padding:2px 8px;margin-left:6px">Effacer</button></td></tr>`;});
+   <td><input type="number" step="1" data-dir="${esc(e.end)}" data-k="rem" value="${d.rem||''}" style="width:150px"></td><td><input type="number" step="1" data-dir="${esc(e.end)}" data-k="ch" value="${d.ch||''}" style="width:150px"></td><td>${eur((+d.rem||0)+(+d.ch||0))}</td></tr>`;});
+  orph.forEach(k=>{const d=D.dirEx[k]; h+=`<tr class="sub"><td>${fmtDate(k)}</td><td><span class="muted">FEC non chargé</span></td><td>${eur(+d.rem||0)}</td><td>${eur(+d.ch||0)}</td><td>${eur((+d.rem||0)+(+d.ch||0))} <button data-dirdel="${esc(k)}" style="padding:2px 8px;margin-left:6px">Effacer</button></td></tr>`;});
   $('#dirForm').innerHTML=h+'</table>'+(orph.length?'<p class="muted">Les montants des exercices dont le FEC n\'est plus chargé sont conservés et réappliqués si le FEC est rechargé.</p>':'');
   document.querySelectorAll('[data-dir]').forEach(el=>el.onchange=()=>{const k=el.dataset.dir; const o=D.dirEx[k]||(D.dirEx[k]={rem:0,ch:0}); o[el.dataset.k]=parseFloat(el.value)||0; save(); invalidate(); setTimeout(()=>{renderDir(); refreshAll(true);},0);}); // rendu différé : évite un re-rendu imbriqué lors de la perte de focus
   document.querySelectorAll('[data-dirdel]').forEach(el=>el.onclick=()=>{delete D.dirEx[el.dataset.dirdel]; save(); renderDir();});
@@ -399,8 +469,8 @@ function renderFecList(){
   let h='<table class="t"><tr><th>Fichier</th><th>Période</th><th>Lignes</th><th>Comptes</th><th>Total débit</th><th>Total crédit</th><th>Résultat (classes 6-7)</th><th>Affectation</th><th></th></tr>';
   ex.forEach(e=>{let res=0; for(const k in e.acc) if(/^[67]/.test(k)) res+=-(e.acc[k].d-e.acc[k].c);
     h+=`<tr><td class="l">${esc(e.file)}</td><td>${fmtDate(e.start)} – ${fmtDate(e.end)}</td><td>${e.n.toLocaleString('fr-FR')}</td><td>${Object.keys(e.acc).length}</td><td>${eur(e.td)}</td><td>${eur(e.tc)}</td><td>${eur(res)}</td>
-    <td><select data-slot="${e.id}"><option value="">— non analysé —</option>${SLOTS.map(s=>`<option value="${s}" ${e.slot===s?'selected':''}>${SLOTLBL[s]}</option>`).join('')}</select></td>
-    <td><button class="danger" data-del="${e.id}">Supprimer</button></td></tr>`;});
+    <td><select data-slot="${esc(e.id)}"><option value="">— non analysé —</option>${SLOTS.map(s=>`<option value="${s}" ${e.slot===s?'selected':''}>${SLOTLBL[s]}</option>`).join('')}</select></td>
+    <td><button class="danger" data-del="${esc(e.id)}">Supprimer</button></td></tr>`;});
   $('#fecList').innerHTML=h+'</table><p class="muted">L\'affectation N / N-1 / N-2 est automatique (date de clôture la plus récente = N) et peut être forcée.</p>';
   document.querySelectorAll('[data-slot]').forEach(el=>el.onchange=()=>{const e=D.exercises.find(x=>x.id===el.dataset.slot); const v=el.value||null;
     D.exercises.forEach(o=>{if(o!==e&&o.slot===v&&v){o.slot=null;o.manualSlot=false;}}); e.slot=v; e.manualSlot=true; reassignSlots(); save(); invalidate(); refreshAll();});
@@ -454,52 +524,38 @@ function renderMapping(){
 
 /* ======================= UI : COMPTE DE RÉSULTAT ======================= */
 const openRub=new Set();
-function crStructure(){
-  const P=pl(); const rows=cats=>cats.flatMap(k=>(P.byCat[k]||[]).map(c=>({t:'r',c:[c],ch:CAT_CH[k]?1:0})));
-  const all=cats=>cats.flatMap(k=>P.byCat[k]||[]);
-  const ord=P.cats.map(c=>c[0]);
-  const PROD=ord.filter(k=>!CAT_CH[k]), CHG=ord.filter(k=>CAT_CH[k]&&k!==CAT_FIX);
-  // sous-totaux et espacements rattachés à chaque catégorie : ils la suivent quel que soit l'ordre paramétré
-  const AFTER={CA:[{t:'tot',l:"Total chiffre d'affaires net",c:all(['CA'])}],
-    EXT:[{t:'tot',l:"Charges d'exploitation",c:all(['EXT']),ch:1},{t:'fix'},{t:'sp',sz:1}],
-    IMP:[{t:'sp',sz:.5}], PERS:[{t:'tot',l:'Total charges de personnel (y.c. dirigeant & fees)',c:all(['PERS']),ch:1},{t:'sp',sz:1}],
-    GEST:[{t:'sp',sz:.5}], CESS_C:[{t:'sp',sz:.5}], EXC_C:[{t:'sp',sz:1}]};
-  const blk=k=>[...rows([k]),...(AFTER[k]||[])];
-  return [
-   {t:'h',l:'PRODUITS'},...PROD.flatMap(blk),{t:'tot',l:'Total produits',c:all(PROD)},{t:'sp',sz:1},
-   {t:'h',l:"CHARGES D'EXPLOITATION"},...CHG.flatMap(blk),{t:'sp',sz:1},
-   {t:'res',l:'Résultat avant impôt',c:all([...PROD,...CHG])},...rows([CAT_FIX]),{t:'res',l:'Résultat net',c:all(ord)}];
-}
 function renderCR(){
   const exs=['N','N1','N2'].filter(s=>exOf(s)); if(!exs.length){$('#crTable').innerHTML='<tr><td class="l muted">Chargez au moins un FEC.</td></tr>';$('#sigTable').innerHTML='';$('#crCtl').innerHTML='';return;}
   const C=Object.fromEntries(exs.map(s=>[s,compute(s)])); const hideZero=$('#crHideZero').checked, allAcc=$('#crAllAcc').checked;
   const hasN1=C.N&&C.N1, hasN2=C.N1&&C.N2; const VC_OK=new Set(varCodes());
   const nc=2+exs.length*2+(hasN1?2:0)+(hasN2?2:0);
-  let h=`<tr><th class="vc" title="Charge variable (calcul du point mort – onglet Bilan comparé)">Ch.<br>var.</th><th class="rl">Rubrique</th>${exs.map(s=>`<th>${SLOTLBL[s]} (${yearLbl(s)})</th><th>% CA</th>`).join('')}${hasN1?'<th>Var. N/N-1</th><th>%</th>':''}${hasN2?'<th>Var. N-1/N-2</th><th>%</th>':''}</tr>`;
-  const val=(s,codes,ch)=>{const v=codes.reduce((t,c)=>t+(C[s].v[c]||0),0); return ch?-v:v;};
+  let h=`<tr><th class="vc" title="Charge variable (calcul du point mort – onglet Bilan comparé)">Ch.<br>var.</th><th class="rl">Rubrique</th>${exs.map(s=>`<th>${SLOTLBL[s]} (${esc(yearLbl(s))})</th><th>% CA</th>`).join('')}${hasN1?'<th>Var. N/N-1</th><th>%</th>':''}${hasN2?'<th>Var. N-1/N-2</th><th>%</th>':''}</tr>`;
+  const val=(s,row)=>crVal(C[s],row);
   const varCells=(a,b,ch)=>{const d=a-b; const p=div(d,Math.abs(b)); const good=ch? d<=0 : d>=0; const cls=Math.abs(d)<0.5?'':(good?'pos':'neg'); return `<td class="${cls}">${sgn(d)}</td><td class="${cls}">${p==null?'–':pct(p)}</td>`;};
   const fixV=s=>-varCodes().filter(k=>!isVar(k)).reduce((t,k)=>t+(C[s].v[k]||0),0); // charges de fonctionnement fixes (non cochées)
   crStructure().forEach(row=>{
     if(row.t==='sp') return;
     if(row.t==='fix'){h+=`<tr class="tot"><td class="vc"></td><td class="rl">Charges d'exploitation fixes <span class="muted" style="font-weight:400">(non cochées)</span></td>${exs.map(s=>`<td>${eur(fixV(s))}</td><td class="muted">${pct(div(fixV(s),C[s].r.ca))}</td>`).join('')}${hasN1?varCells(fixV('N'),fixV('N1'),true):''}${hasN2?varCells(fixV('N1'),fixV('N2'),true):''}</tr>`;return;}
-    if(row.t==='h'){h+=`<tr><td class="l" colspan="${nc}" style="font-weight:700;color:var(--blue);background:#FAFAFA">${row.l}</td></tr>`;return;}
-    const vals=exs.map(s=>val(s,row.c,row.ch)); if(hideZero&&row.t==='r'&&vals.every(x=>Math.abs(x)<0.5)) return;
-    const lbl=row.l||RUBL(row.c[0]); const key=row.c.join(','); const canOpen=row.t==='r'&&!NOMAP.has(row.c[0]);
+    if(row.t==='h'){h+=`<tr><td class="l" colspan="${nc}" style="font-weight:700;color:var(--blue);background:#FAFAFA">${esc(row.l)}</td></tr>`;return;}
+    const vals=exs.map(s=>val(s,row)); if(hideZero&&row.t==='r'&&vals.every(x=>Math.abs(x)<0.5)) return;
+    const lbl=row.l||RUBL(row.c); const key=row.t==='r'?row.c:''; const canOpen=row.t==='r'&&!NOMAP.has(row.c);
     const open=allAcc||openRub.has(key);
-    const vcell=(row.t==='r'&&VC_OK.has(row.c[0]))?`<input type="checkbox" data-vc="${row.c[0]}" ${isVar(row.c[0])?'checked':''} title="Charge variable">`:'';
-    h+=`<tr class="${row.t==='tot'?'tot':row.t==='res'?'res':''} ${canOpen?'clk':''} ${open&&canOpen?'open':''}" data-rub="${canOpen?key:''}"><td class="vc">${vcell}</td><td class="rl">${esc(lbl)}${row.t==='r'?` <span class="muted">(${row.c[0]})</span>`:''}</td>`;
+    const vcell=(row.t==='r'&&VC_OK.has(row.c))?`<input type="checkbox" data-vc="${esc(row.c)}" ${isVar(row.c)?'checked':''} title="Charge variable">`:'';
+    h+=`<tr class="${row.t==='tot'?'tot':row.t==='res'?'res':''} ${canOpen?'clk':''} ${open&&canOpen?'open':''}" data-rub="${canOpen?esc(key):''}"><td class="vc">${vcell}</td><td class="rl">${esc(lbl)}${row.t==='r'?` <span class="muted">(${esc(row.c)})</span>`:''}</td>`;
     exs.forEach((s,i)=>{h+=`<td>${eur(vals[i])}</td><td class="muted">${pct(div(vals[i],C[s].r.ca))}</td>`;});
-    if(hasN1) h+=varCells(val('N',row.c,row.ch),val('N1',row.c,row.ch),row.ch&&row.t!=='res');
-    if(hasN2) h+=varCells(val('N1',row.c,row.ch),val('N2',row.c,row.ch),row.ch&&row.t!=='res');
+    if(hasN1) h+=varCells(val('N',row),val('N1',row),!!row.ch);
+    if(hasN2) h+=varCells(val('N1',row),val('N2',row),!!row.ch);
     h+='</tr>';
-    if(canOpen&&open){ const accs={}; exs.forEach(s=>(C[s].accRows[String(row.c[0])]||[]).forEach(a=>{(accs[a.num]||(accs[a.num]={l:a.l,s:{}})).s[s]=a.s;}));
+    if(canOpen&&open){ const accs={}; exs.forEach(s=>(C[s].accRows[row.c]||[]).forEach(a=>{(accs[a.num]||(accs[a.num]={l:a.l,s:{}})).s[s]=a.s;}));
       Object.keys(accs).sort().forEach(n=>{h+=`<tr class="sub"><td></td><td class="rl">${esc(n)} ${esc(accs[n].l)}</td>${exs.map(s=>`<td>${accs[n].s[s]!=null?eur(row.ch?accs[n].s[s]:-accs[n].s[s]):''}</td><td></td>`).join('')}${hasN1?'<td></td><td></td>':''}${hasN2?'<td></td><td></td>':''}</tr>`;});}
   });
   $('#crTable').innerHTML=h;
   $('#crTable').querySelectorAll('tr[data-rub]').forEach(tr=>{ if(!tr.dataset.rub) return; tr.onclick=e=>{ if(e.target.closest('td.vc')) return; const k=tr.dataset.rub; openRub.has(k)?openRub.delete(k):openRub.add(k); renderCR();};});
   $('#crTable').querySelectorAll('input[data-vc]').forEach(el=>{ el.onclick=e=>e.stopPropagation(); el.onchange=()=>{ D.options.varCh=Object.assign({},D.options.varCh||{},{[el.dataset.vc]:el.checked}); save(); renderCR(); }; });
   const man=exs.filter(s=>C[s].manuelN);
-  $('#crCtl').innerHTML=(man.length?`<div class="warn">Comptes non imputés (ajustement manuel) : ${man.map(s=>SLOTLBL[s]+' : '+C[s].manuelN+' compte(s), '+eur(C[s].manuel)).join(' · ')} – non inclus ci-dessous.</div>`:'');
+  const lc=D.plan.layout?layControl():null;
+  $('#crCtl').innerHTML=(man.length?`<div class="warn">Comptes non imputés (ajustement manuel) : ${man.map(s=>SLOTLBL[s]+' : '+C[s].manuelN+' compte(s), '+eur(C[s].manuel)).join(' · ')} – non inclus ci-dessous.</div>`:'')
+    +(lc&&lc.tg&&lc.miss.length?`<div class="warn">Structure personnalisée : la ligne « ${esc(lc.tg.l)} » ne correspond pas à produits − charges (${lc.miss.length} rubrique(s) concernée(s)) – voir l'onglet ⚙ Paramétrage, « Structure de la restitution ».</div>`:'');
   // SIG
   const SIG=sigRows(); let g=`<table class="t"><tr><th>Solde</th>${exs.map(s=>`<th>${SLOTLBL[s]}</th><th>% CA</th>`).join('')}${hasN1?'<th>Var. N/N-1</th><th>%</th>':''}</tr>`;
   SIG.forEach(([k,l,ch,cls])=>{g+=`<tr class="${cls||''}"><td>${l}</td>${exs.map(s=>`<td>${eur(C[s].sig[k])}</td><td class="muted">${pct(div(C[s].sig[k],C[s].r.ca))}</td>`).join('')}${hasN1?varCells(C.N.sig[k],C.N1.sig[k],ch):''}</tr>`;});
@@ -509,7 +565,7 @@ function renderCR(){
 function crPdfHtml(fs){
   const co=D.company; const exs=['N','N1'].filter(s=>exOf(s)); const C=Object.fromEntries(exs.map(s=>[s,compute(s)])); const hasN1=!!C.N1;
   const hideZero=$('#crHideZero').checked, allAcc=$('#crAllAcc').checked;
-  const val=(s,codes,ch)=>{const v=codes.reduce((t,c)=>t+(C[s].v[c]||0),0); return ch?-v:v;};
+  const val=(s,row)=>crVal(C[s],row);
   const am=v=>(v==null||isNaN(v))?'–':nf0.format(Math.round(v)||0); // montants sans sigle €
   const vc=(a,b,ch)=>{const d=a-b; const p=div(d,Math.abs(b)); const good=ch?d<=0:d>=0; const cls=Math.abs(d)<0.5?'':(good?'pos':'neg'); return `<td class="vr ${cls}">${(d>0?'+':'')+am(d)}</td><td class="vr ${cls}">${p==null?'–':pct(p)}</td>`;};
   const fixV=s=>-varCodes().filter(k=>!isVar(k)).reduce((t,k)=>t+(C[s].v[k]||0),0);
@@ -518,14 +574,14 @@ function crPdfHtml(fs){
   let t=`<table><thead><tr><th>Rubrique</th>${exs.map(s=>`<th>${SLOTLBL[s]} (${esc(yearLbl(s))})</th><th>% CA</th>`).join('')}${hasN1?'<th>Var. N/N-1</th><th>%</th>':''}</tr></thead><tbody>`;
   crStructure().forEach(row=>{
     if(row.t==='sp'){ spk=Math.max(spk,row.sz); return; } // espacements consécutifs (rubriques masquées) : le plus grand est retenu
-    const vals=(row.t==='h'||row.t==='fix')?null:exs.map(s=>val(s,row.c,row.ch)); if(hideZero&&row.t==='r'&&vals.every(x=>Math.abs(x)<0.5)) return;
+    const vals=(row.t==='h'||row.t==='fix')?null:exs.map(s=>val(s,row)); if(hideZero&&row.t==='r'&&vals.every(x=>Math.abs(x)<0.5)) return;
     if(spk&&nrow) t+=spRow(spk); spk=0; nrow++;
     if(row.t==='h'){t+=`<tr class="h"><td colspan="${nc}">${esc(row.l)}</td></tr>`;return;}
     if(row.t==='fix'){t+=line('tot',"Charges d'exploitation fixes",exs.map(fixV),true);return;}
-    t+=line(row.t==='tot'?'tot':row.t==='res'?'res':'',esc(row.l||RUBL(row.c[0])),vals,row.ch&&row.t!=='res');
+    t+=line(row.t==='tot'?'tot':row.t==='res'?'res':'',esc(row.l||RUBL(row.c)),vals,!!row.ch);
     // Comptes dépliés (mêmes règles que l'écran : rubrique ouverte ou « Déplier tous les comptes »)
-    const key=row.c.join(','); const canOpen=row.t==='r'&&!NOMAP.has(row.c[0]);
-    if(canOpen&&(allAcc||openRub.has(key))){ const accs={}; exs.forEach(s=>(C[s].accRows[String(row.c[0])]||[]).forEach(a=>{(accs[a.num]||(accs[a.num]={l:a.l,s:{}})).s[s]=a.s;}));
+    const key=row.t==='r'?row.c:''; const canOpen=row.t==='r'&&!NOMAP.has(row.c);
+    if(canOpen&&(allAcc||openRub.has(key))){ const accs={}; exs.forEach(s=>(C[s].accRows[row.c]||[]).forEach(a=>{(accs[a.num]||(accs[a.num]={l:a.l,s:{}})).s[s]=a.s;}));
       Object.keys(accs).sort().forEach(n=>{const o=accs[n]; const v=s=>o.s[s]!=null?(row.ch?o.s[s]:-o.s[s]):null;
         t+=`<tr class="acc"><td>${esc(n)} ${esc(o.l)}</td>${exs.map(s=>`<td class="${s==='N'?'m':'m v1'}">${v(s)!=null?am(v(s)):''}</td><td class="p"></td>`).join('')}${hasN1?'<td class="vr"></td><td class="vr"></td>':''}</tr>`;});
       if(!Object.keys(accs).length) t+=`<tr class="acc"><td colspan="${nc}">Aucun compte</td></tr>`; }
@@ -645,13 +701,145 @@ function renderGraph(){
   const C=Object.fromEntries(exs.map(s=>[s,compute(s)]));
   const T=[['ca',"CA"],['pers','Personnel*'],['comm',commL()],['achats','Achats & ch. ext.'],['rex','Rés. exploitation'],['rnet','Résultat net'],['caf','CAF']];
   $('#gTrend').innerHTML=svgGrouped(T.map(t=>t[1]),exs.map(s=>({n:SLOTLBL[s]+' '+yearLbl(s),c:col[s],vals:T.map(t=>C[s].r[t[0]])})),{h:320});
-  const ST=[['achats','Achats & charges externes'],['pers','Charges de personnel*'],['comm',commL()],['impots','Impôts et taxes'],['redev',RUBL('36')||'Redevances'],['dot','Dotations']];
+  const STR=[['achats','Achats & charges externes'],['pers','Charges de personnel*'],['comm',commL()],['impots','Impôts et taxes'],['redev',RUBL('36')||'Redevances'],['dot','Dotations']];
   let h=`<table class="t"><tr><th>Poste</th>${exs.map(s=>`<th>${SLOTLBL[s]}</th>`).join('')}<th style="width:45%"></th></tr>`;
-  ST.forEach(([k,l])=>{const vals=exs.map(s=>div(C[s].r[k],C[s].r.ca)||0); h+=`<tr><td>${l}</td>${vals.map(v=>`<td>${pct(v)}</td>`).join('')}<td class="l">${exs.map((s,i)=>`<div style="height:8px;margin:2px 0;border-radius:4px;background:${col[s]};width:${Math.min(100,Math.max(0,vals[i])*100/0.7)}%"></div>`).join('')}</td></tr>`;});
+  STR.forEach(([k,l])=>{const vals=exs.map(s=>div(C[s].r[k],C[s].r.ca)||0); h+=`<tr><td>${l}</td>${vals.map(v=>`<td>${pct(v)}</td>`).join('')}<td class="l">${exs.map((s,i)=>`<div style="height:8px;margin:2px 0;border-radius:4px;background:${col[s]};width:${Math.min(100,Math.max(0,vals[i])*100/0.7)}%"></div>`).join('')}</td></tr>`;});
   $('#gStruct').innerHTML=h+'</table>';
   const cc=catCols();
   $('#gCa').innerHTML='<div class="row" style="gap:40px">'+exs.map(s=>{const parts=(pl().byCat.CA||[]).map((i,j)=>({v:C[s].v[i]||0,c:cc[j%cc.length],l:RUBL(i)})); return `<div style="text-align:center"><b>${SLOTLBL[s]} (${yearLbl(s)})</b><br>${svgDonut(parts,{size:200,th:34,center:keur(C[s].r.ca)})}<div style="text-align:left;font-size:12px">${parts.filter(p=>Math.abs(p.v)>0.5).map(p=>`<div><span style="display:inline-block;width:10px;height:10px;background:${p.c};border-radius:2px"></span> ${esc(p.l)} : ${eur(p.v)} (${pct(div(p.v,C[s].r.ca))})</div>`).join('')}</div></div>`;}).join('')+'</div>';
 }
+
+/* ======================= UI : RATIOS LIBRES =======================
+   Tuiles conservées avec le dossier (D.tiles, incluses dans l'export) : titre, calcul (opérandes enchaînés de gauche à droite),
+   format, graphique automatique et commentaire. Chaque tuile peut être ajoutée au diaporama (onglet Restitution / PDF). */
+function indList(){ // indicateurs calculés : soldes intermédiaires, CAF, postes du bilan, durée de l'exercice
+  return [...sigRows().map(([k,l])=>['sig:'+k,l,'Soldes intermédiaires']),['sig:chExpl',"Charges d'exploitation (total)",'Soldes intermédiaires'],['r:caf',"Capacité d'autofinancement",'Soldes intermédiaires'],['r:dir','Rémunération chargée du dirigeant et management fees','Soldes intermédiaires'],
+    ...BIL_ROWS.filter(r=>r[0]!=='A'&&r[0]!=='P').map(([k,l])=>['B:'+k,l,'Bilan']),['B:tresoNette','Trésorerie nette','Bilan'],['B:empOnly','Emprunts (hors concours bancaires)','Bilan'],['e:len',"Durée de l'exercice (jours)",'Exercice']]; }
+function indVal(c,key){ const i=key.indexOf(':'), g=key.slice(0,i), k=key.slice(i+1);
+  const v=g==='sig'?c.sig[k]:g==='r'?c.r[k]:g==='B'?c.B[k]:g==='e'&&k==='len'?dayNum(c.e.end)-dayNum(c.e.start)+1:undefined; return typeof v==='number'&&isFinite(v)?v:null; }
+function refVal(c,ref){ const P=pl(); if(ref.startsWith('r:')){ const k=ref.slice(2); return P.rub[k]?natSign(k)*(c.v[k]||0):null; }
+  const id=ref.slice(2), x=P.lay[id]; if(!x||x.t!=='cum') return null; const co=cumCoefs(id); let v=0; for(const k in co) v+=co[k]*natSign(k)*(c.v[k]||0); return v; }
+function refLbl(ref){ const P=pl(); if(ref.startsWith('r:')){ const r=P.rub[ref.slice(2)]; return r?r.c+' – '+r.l:'référence introuvable'; } const x=P.lay[ref.slice(2)]; return x&&x.t==='cum'?'Cumul – '+x.l:'référence introuvable'; }
+function termVal(c,x){ if(x.t==='c') return +x.v||0; if(x.t==='i') return indVal(c,x.ref); if(x.t==='r') return refVal(c,'r:'+x.ref); if(x.t==='k') return refVal(c,'k:'+x.ref);
+  let v=0; for(const r of x.refs){ const y=refVal(c,r); if(y!=null) v+=y; } return v; }
+function termLbl(x){ if(x.t==='c') return (+x.v||0).toLocaleString('fr-FR',{maximumFractionDigits:6}); if(x.t==='r') return refLbl('r:'+x.ref); if(x.t==='k') return refLbl('k:'+x.ref);
+  if(x.t==='i'){ const f=indList().find(y=>y[0]===x.ref); return f?f[1]:'indicateur inconnu'; } return x.refs.length?'Somme ('+x.refs.map(refLbl).join(' + ')+')':'Somme (vide)'; }
+function tileCalc(t,c){ if(!c) return null; let v=null; const parts=[];
+  for(let i=0;i<t.terms.length;i++){ const x=t.terms[i], y=termVal(c,x); parts.push(y); if(y==null) return {v:null,err:'Référence introuvable : '+termLbl(x),parts};
+    if(!i){ v=y; continue; } const o=x.op; if(o==='+') v+=y; else if(o==='-') v-=y; else if(o==='*') v*=y; else { if(!y) return {v:null,err:'Division par zéro',parts}; v/=y; } }
+  return {v:t.terms.length?v:null,err:t.terms.length?'':'Aucune opération',parts}; }
+function tileFmt(f,v){ if(v==null||!isFinite(v)) return '–'; if(f==='pct') return pct(v); if(f==='eur') return eur(v); if(f==='days') return Math.round(v).toLocaleString('fr-FR')+' j'; return v.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function tileVar(f,a,b){ if(a==null||b==null) return ''; if(f==='pct') return pts(a-b); const d=a-b; return (d>0?'+':d<0?'−':'')+tileFmt(f,Math.abs(d)).replace(/^-/,'')+(b?' ('+(d>0?'+':'')+pct(d/Math.abs(b))+')':''); }
+function tileFormula(t){ let s='', add=false;
+  t.terms.forEach((x,i)=>{ const l='['+termLbl(x)+']'; if(!i){ s=l; add=false; return; } const md=x.op==='*'||x.op==='/'; if(md&&add) s='('+s+')'; s+=' '+TOPS_S[x.op]+' '+l; add=!md; });
+  return s||'—'; }
+const tileSlots=()=>['N','N1','N2'].filter(s=>exOf(s));
+function tileChartType(t){ if(t.chart!=='auto') return t.chart; return t.terms.some(x=>x.t==='sum'&&x.refs.length>=2)?'weights':'years'; }
+/* Composantes pondérables : 1re somme d'au moins 2 éléments, sinon chaîne additive en tête du calcul */
+function tileWeights(t,c){ const sm=t.terms.find(x=>x.t==='sum'&&x.refs.length>=2);
+  if(sm) return sm.refs.map(r=>({l:refLbl(r).replace(/^Cumul – /,'Σ '),v:refVal(c,r)})).filter(p=>p.v!=null);
+  const out=[]; for(let i=0;i<t.terms.length;i++){ const x=t.terms[i]; if(i&&(x.op==='*'||x.op==='/')) break; const v=termVal(c,x); if(v!=null) out.push({l:termLbl(x),v:i&&x.op==='-'?-v:v}); }
+  return out.length>=2?out:[]; }
+/* Histogramme groupé admettant des valeurs négatives (axe zéro) */
+function svgVBars(cats,series,{w=760,h=320,fmt=keur,legend=true}={}){
+  const all=series.flatMap(s=>s.vals.filter(v=>v!=null)); if(!all.length) return '<p class="muted">Aucune valeur à représenter.</p>';
+  let hi=Math.max(0,...all), lo=Math.min(0,...all); if(hi===lo) hi=lo+1; const top=legend&&series.length>1?46:22, bot=h-34, pad=Math.min(130,Math.max(56,12+6.2*Math.max(...[0,1,2,3,4].map(g=>fmt(lo+(hi-lo)*g/4).length))));
+  const Y=v=>top+(hi-v)/(hi-lo)*(bot-top), gw=(w-pad-10)/cats.length, bw=Math.min(70,gw*0.78/series.length), nb=cats.length*series.length;
+  let s=`<svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" font-family="Segoe UI,Arial">`;
+  for(let g=0;g<=4;g++){ const v=lo+(hi-lo)*g/4; s+=`<line x1="${pad}" x2="${w-10}" y1="${Y(v)}" y2="${Y(v)}" stroke="#E9EAEA"/><text x="${pad-6}" y="${Y(v)+4}" font-size="10.5" text-anchor="end" fill="#909192">${esc(fmt(v))}</text>`; }
+  cats.forEach((cl,i)=>{ const x0=pad+gw*i+(gw-bw*series.length)/2;
+    series.forEach((se,j)=>{ const v=se.vals[i]; if(v==null) return; const y1=Y(Math.max(0,v)), y2=Y(Math.min(0,v)), c=Array.isArray(se.c)?se.c[i]:se.c;
+      s+=`<rect x="${x0+j*bw}" y="${y1}" width="${Math.max(1,bw-3)}" height="${Math.max(0.5,y2-y1)}" rx="2" fill="${c}"${se.s?` stroke="${se.s}" stroke-width="1"`:''}><title>${esc(se.n+' – '+cl+' : '+fmt(v))}</title></rect>`;
+      if(nb<=12) s+=`<text x="${x0+j*bw+(bw-3)/2}" y="${v>=0?y1-5:y2+13}" text-anchor="middle" font-size="11" fill="#5d5e60">${esc(fmt(v))}</text>`; });
+    const mx=Math.max(6,Math.floor(gw/6.2)); s+=`<text x="${pad+gw*i+gw/2}" y="${h-12}" text-anchor="middle" font-size="11" fill="#838485">${esc(cl.length>mx?cl.slice(0,mx-1)+'…':cl)}<title>${esc(cl)}</title></text>`; });
+  s+=`<line x1="${pad}" x2="${w-10}" y1="${Y(0)}" y2="${Y(0)}" stroke="#77787a"/>`;
+  if(legend&&series.length>1){ let lx=pad; series.forEach(se=>{ const c=Array.isArray(se.c)?se.c[0]:se.c; s+=`<rect x="${lx}" y="4" width="12" height="12" rx="2" fill="${c}"${se.s?` stroke="${se.s}"`:''}/><text x="${lx+16}" y="14" font-size="12" fill="#1A171B">${esc(se.n)}</text>`; lx+=Math.max(90,se.n.length*7+30); }); }
+  return s+'</svg>'; }
+function tileChart(t,{w=760,h=320,slide=false}={}){
+  const ty=tileChartType(t); if(ty==='none') return ''; const ss=tileSlots(); if(!ss.length) return '<p class="muted">Chargez au moins un FEC.</p>';
+  const col={N:YC.N,N1:YC.N1,N2:YC.N2}, f=v=>tileFmt(t.fmt,v);
+  if(ty==='years'){ const ch=[...ss].reverse(), R=ch.map(s=>tileCalc(t,compute(s)));
+    return svgVBars(ch.map(s=>SLOTLBL[s]+' '+yearLbl(s)),[{n:t.title||'Ratio',vals:R.map(r=>r&&r.v),c:ch.map(s=>col[s]),s:null}],{w,h,fmt:f,legend:false}); }
+  if(ty==='comp'){ const T=t.terms.filter(x=>x.t!=='c'); if(!T.length) return '<p class="muted">Aucune composante (seules des constantes).</p>';
+    return svgVBars(T.map(termLbl),ss.map(s=>({n:SLOTLBL[s]+' '+yearLbl(s),c:col[s],s:YS[s],vals:T.map(x=>termVal(compute(s),x))})),{w,h,fmt:keur}); }
+  const pc=catCols(), show=ss.slice(0,2), sz=slide?Math.max(110,Math.min(220,h-150)):Math.min(190,h-70);
+  const blocks=show.map(s=>{ const W=tileWeights(t,compute(s)); if(!W.length) return ''; const pos=W.filter(p=>p.v>0), tot=pos.reduce((a,p)=>a+p.v,0);
+    const parts=W.map((p,j)=>({...p,c:pc[j%pc.length]}));
+    return `<div class="tw"><b>${esc(SLOTLBL[s]+' '+yearLbl(s))}</b>${svgDonut(parts,{size:sz,th:Math.round(sz/6),center:keur(tot)})}<div class="twl">${parts.filter(p=>Math.abs(p.v)>=0.5).map(p=>`<div><span class="sw" style="background:${p.c}"></span>${esc(p.l)} : <b>${p.v>0&&tot?pct(p.v/tot):'–'}</b> <span class="muted">${eur(p.v)}</span></div>`).join('')}</div></div>`; }).filter(Boolean);
+  return blocks.length?`<div class="tws">${blocks.join('')}</div>`:'<p class="muted">Poids relatifs : ajoutez une opération « Somme » d\'au moins deux éléments (ou enchaînez au moins deux opérandes par + / −).</p>'; }
+const TILE_PRESETS={
+  blank:{l:'Tuile vierge',t:{title:'',terms:[{t:'r',ref:'22'}],fmt:'pct',chart:'auto'}},
+  hono:{l:'Poids des honoraires en % du CA',t:{title:'Poids des honoraires en % du chiffre d\'affaires',terms:[{t:'r',ref:'22'},{op:'/',t:'k',ref:'d_ca'}],fmt:'pct',chart:'years'}},
+  fonct:{l:'Charges de fonctionnement : poids et composantes',t:{title:'Charges de fonctionnement en % du chiffre d\'affaires',terms:[{t:'sum',refs:['r:12','r:13','r:14','r:15','r:16','r:17']},{op:'/',t:'i',ref:'sig:ca'}],fmt:'pct',chart:'weights'}},
+  pers:{l:'Charges de personnel en % du CA',t:{title:'Charges de personnel en % du chiffre d\'affaires',terms:[{t:'i',ref:'sig:pers'},{op:'/',t:'i',ref:'sig:ca'}],fmt:'pct',chart:'years'}},
+  dso:{l:'Délai de règlement clients (jours)',t:{title:'Délai moyen de règlement clients',terms:[{t:'i',ref:'B:clients'},{op:'/',t:'i',ref:'sig:ca'},{op:'*',t:'i',ref:'e:len'}],fmt:'days',chart:'years'}},
+  endet:{l:'Endettement : emprunts / capitaux propres',t:{title:"Taux d'endettement",terms:[{t:'i',ref:'B:empOnly'},{op:'/',t:'i',ref:'B:cp'}],fmt:'pct',chart:'comp'}}};
+function normTerm(x,i){ if(!x||typeof x!=='object'||!TTYPES[x.t]) return null; const o={t:x.t}; if(i) o.op=TOPS[x.op]?x.op:'+';
+  if(x.t==='c'){ const v=+x.v; o.v=isFinite(v)?v:0; }
+  else if(x.t==='sum') o.refs=Array.isArray(x.refs)?[...new Set(x.refs.filter(r=>typeof r==='string'&&/^[rk]:[A-Za-z0-9_\-]{1,40}$/.test(r)))].slice(0,200):[];
+  else o.ref=String(x.ref??'').slice(0,60);
+  return o; }
+function normTiles(a){ if(!Array.isArray(a)) return []; const ids=new Set(), out=[];
+  a.slice(0,TILE_MAX).forEach(t=>{ if(!t||typeof t!=='object') return; let id=String(t.id??''); if(!/^[a-z0-9]{4,24}$/i.test(id)||ids.has(id)) id=newId(); ids.add(id);
+    const terms=(Array.isArray(t.terms)?t.terms:[]).slice(0,TERM_MAX).map((x,i)=>normTerm(x,i)).filter(Boolean); if(terms[0]) delete terms[0].op; terms.forEach((x,i)=>{ if(i&&!x.op) x.op='+'; });
+    out.push({id,title:String(t.title??'').replace(/[\u0000-\u001F]/g,' ').slice(0,200),terms,fmt:TFMT[t.fmt]?t.fmt:'pct',chart:TCHART[t.chart]?t.chart:'auto',comment:String(t.comment??'').slice(0,5000)}); });
+  return out; }
+function tileRefOpts(sel,kind){ const P=pl();
+  if(kind==='r') return P.cats.map(([k,l])=>{ const cs=P.byCat[k]||[]; return cs.length?`<optgroup label="${esc(l)}">${cs.map(c=>`<option value="${esc(c)}" ${c===sel?'selected':''}>${esc(c+' – '+P.rub[c].l)}</option>`).join('')}</optgroup>`:''; }).join('')+(sel&&!P.rub[sel]?`<option value="${esc(sel)}" selected>⚠ rubrique ${esc(sel)} introuvable</option>`:'');
+  if(kind==='k'){ const L=P.layout.filter(x=>x.t==='cum'); return L.map(x=>`<option value="${esc(x.id)}" ${x.id===sel?'selected':''}>${esc(x.l)}</option>`).join('')+(sel&&!P.lay[sel]?`<option value="${esc(sel)}" selected>⚠ cumul introuvable</option>`:'')+(!L.length?'<option value="">(aucun cumul)</option>':''); }
+  let g='', h=''; indList().forEach(([k,l,gr])=>{ if(gr!==g){ if(g) h+='</optgroup>'; g=gr; h+=`<optgroup label="${esc(gr)}">`; } h+=`<option value="${esc(k)}" ${k===sel?'selected':''}>${esc(l)}</option>`; }); return h+'</optgroup>'; }
+function tileTermHtml(t,x,i){ const P=pl(), d=`data-ti="${i}"`;
+  let ctl;
+  if(x.t==='c') ctl=`<input type="text" class="tc" ${d} data-tf="v" value="${esc(String(x.v).replace('.',','))}" inputmode="decimal" style="width:120px">`;
+  else if(x.t==='sum'){ const on=new Set(x.refs);
+    const items=[...P.layout.filter(y=>y.t==='rub'&&P.rub[y.c]).map(y=>['r:'+y.c,y.c+' – '+P.rub[y.c].l]),...P.layout.filter(y=>y.t==='cum').map(y=>['k:'+y.id,'Σ '+y.l])];
+    ctl=`<details class="tsum"><summary>${x.refs.length?esc(x.refs.length+' élément(s) : '+x.refs.map(r=>refLbl(r).replace(/^Cumul – /,'Σ ')).join(' + ')):'Choisir les éléments à additionner…'}</summary><div class="comp">${items.map(([r,l])=>`<label><input type="checkbox" ${d} data-tsr="${esc(r)}" ${on.has(r)?'checked':''}>${esc(l)}</label>`).join('')}</div></details>`; }
+  else ctl=`<select ${d} data-tf="ref" style="max-width:420px">${tileRefOpts(x.ref,x.t)}</select>`;
+  return `<div class="tterm">${i?`<select ${d} data-tf="op" class="top">${Object.entries(TOPS).map(([k,l])=>`<option value="${k}" ${x.op===k?'selected':''}>${TOPS_S[k]} ${l}</option>`).join('')}</select>`:'<span class="top0">=</span>'}<select ${d} data-tf="t">${Object.entries(TTYPES).map(([k,l])=>`<option value="${k}" ${x.t===k?'selected':''}>${l}</option>`).join('')}</select>${ctl}<button class="mini danger" ${d} data-tdel="1" title="Retirer l'opération">✕</button></div>`; }
+function tileHtml(t,idx,n){ const ss=tileSlots(), R=ss.map(s=>({s,r:tileCalc(t,compute(s))})), err=R.find(x=>x.r&&x.r.err);
+  return `<div class="card tile" data-tile="${esc(t.id)}"><div class="row"><input type="text" class="ttl" data-tf="title" value="${esc(t.title)}" placeholder="Titre de la tuile"><button class="mini" data-tmv="-1" ${idx?'':'disabled'} title="Monter">▲</button><button class="mini" data-tmv="1" ${idx<n-1?'':'disabled'} title="Descendre">▼</button><button class="mini" data-tdup="1">Dupliquer</button><button class="mini danger" data-tdelt="1">Supprimer</button></div>
+   <div class="tcalc"><h3>Calcul <span class="muted" style="font-weight:400">(enchaîné de gauche à droite)</span></h3>${t.terms.map((x,i)=>tileTermHtml(t,x,i)).join('')}<button class="mini" data-tadd="1">+ Ajouter une opération</button>
+   <div class="row" style="margin-top:8px"><label class="row muted">Format <select data-tf="fmt">${Object.entries(TFMT).map(([k,l])=>`<option value="${k}" ${t.fmt===k?'selected':''}>${l}</option>`).join('')}</select></label><label class="row muted">Graphique <select data-tf="chart">${Object.entries(TCHART).map(([k,l])=>`<option value="${k}" ${t.chart===k?'selected':''}>${l}${k==='auto'?' ('+TCHART[tileChartType(Object.assign({},t,{chart:'auto'}))].toLowerCase()+')':''}</option>`).join('')}</select></label></div>
+   <div class="tform muted">${esc(tileFormula(t))}</div></div>
+   ${ss.length?`<table class="t tres"><tr><th>Exercice</th>${R.map(x=>`<th>${SLOTLBL[x.s]} (${esc(yearLbl(x.s))})</th>`).join('')}${R.length>1?'<th>Var. N/N-1</th>':''}</tr><tr><td>Résultat</td>${R.map(x=>`<td><b>${tileFmt(t.fmt,x.r.v)}</b></td>`).join('')}${R.length>1?`<td>${tileVar(t.fmt,R[0].r.v,R[1].r.v)||'–'}</td>`:''}</tr></table>`:'<p class="muted">Chargez au moins un FEC pour calculer la tuile.</p>'}
+   ${err?`<div class="warn">${esc(err.r.err)}</div>`:''}
+   <div class="tchart">${tileChart(t)}</div>
+   <label class="f">Commentaire (repris sur la diapositive)<textarea data-tf="comment" rows="3">${esc(t.comment)}</textarea></label></div>`; }
+function renderRatios(){
+  const g=$('#tileGrid'); if(!g) return; const T=D.tiles;
+  $('#tileCount').textContent=T.length?`${T.length} tuile(s)`:'Aucune tuile : créez-en une à partir d\'un modèle.';
+  g.innerHTML=T.map((t,i)=>tileHtml(t,i,T.length)).join(''); }
+function tileOf(el){ const c=el.closest('[data-tile]'); return c?D.tiles.find(t=>t.id===c.dataset.tile):null; }
+/* Rendu différé d'une tuile : évite un re-rendu imbriqué lorsque le champ modifié perd le focus pendant son remplacement */
+function tileRefresh(t,after){ clearTimeout(tileRefresh.h[t.id]); tileRefresh.h[t.id]=setTimeout(()=>{ delete tileRefresh.h[t.id];
+  const el=document.querySelector(`#tileGrid [data-tile="${CSS.escape(t.id)}"]`); if(!el||!D.tiles.includes(t)) return renderRatios(); el.outerHTML=tileHtml(t,D.tiles.indexOf(t),D.tiles.length); if(after) after(); },0); }
+tileRefresh.h={};
+function ratiosEvents(){ const g=$('#tileGrid');
+  g.addEventListener('input',e=>{ const el=e.target, t=tileOf(el); if(!t) return; const f=el.dataset.tf;
+    if(f==='title'||f==='comment'){ t[f]=el.value.slice(0,f==='title'?200:5000); save(); } });
+  g.addEventListener('change',e=>{ const el=e.target, t=tileOf(el); if(!t) return; const f=el.dataset.tf, i=+el.dataset.ti;
+    if(f==='title'||f==='comment') return;
+    if(f==='fmt'||f==='chart') t[f]=el.value;
+    else if(el.dataset.tsr){ const x=t.terms[i]; x.refs=x.refs.filter(r=>r!==el.dataset.tsr); if(el.checked) x.refs.push(el.dataset.tsr); save(); const keep=el.closest('details').open; tileRefresh(t,()=>{ if(!keep) return; const d=document.querySelector(`#tileGrid [data-tile="${CSS.escape(t.id)}"] [data-ti="${i}"]`); const det=d&&d.closest('.tterm')?.querySelector('details'); if(det) det.open=true; }); return; }
+    else if(f==='op') t.terms[i].op=el.value;
+    else if(f==='ref') t.terms[i].ref=el.value;
+    else if(f==='v'){ const v=parseNum(el.value); t.terms[i].v=v; }
+    else if(f==='t'){ const o=t.terms[i], ty=el.value, n={t:ty}; if(i) n.op=o.op||'+';
+      if(ty==='c') n.v=ty===o.t?o.v:0; else if(ty==='sum') n.refs=o.t==='r'?['r:'+o.ref]:o.t==='k'?['k:'+o.ref]:[];
+      else if(ty==='r') n.ref=o.t==='sum'&&o.refs[0]&&o.refs[0].startsWith('r:')?o.refs[0].slice(2):(pl().byCat.CA||[])[0]||D.plan.rub[0].c;
+      else if(ty==='k') n.ref=(pl().layout.find(x=>x.t==='cum')||{}).id||''; else n.ref='sig:ca';
+      t.terms[i]=n; }
+    save(); tileRefresh(t); });
+  g.addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; const t=tileOf(b); if(!t) return; const T=D.tiles, i=T.indexOf(t);
+    if(b.dataset.tadd){ if(t.terms.length>=TERM_MAX) return alert(`${TERM_MAX} opérations au plus par tuile.`); t.terms.push(t.terms.length?{op:'/',t:'i',ref:'sig:ca'}:{t:'i',ref:'sig:ca'}); save(); tileRefresh(t); }
+    else if(b.dataset.tdel){ const k=+b.dataset.ti; t.terms.splice(k,1); if(t.terms[0]) delete t.terms[0].op; save(); tileRefresh(t); }
+    else if(b.dataset.tmv){ const j=i+(+b.dataset.tmv); if(j<0||j>=T.length) return; T[i]=T[j]; T[j]=t; save(); renderRatios(); }
+    else if(b.dataset.tdup){ if(T.length>=TILE_MAX) return alert(`${TILE_MAX} tuiles au plus par dossier.`); const c=JSON.parse(JSON.stringify(t)); c.id=newId(); c.title=(t.title||'Ratio')+' (copie)'; T.splice(i+1,0,c); save(); renderRatios(); }
+    else if(b.dataset.tdelt){ if(!confirm(`Supprimer la tuile « ${t.title||'sans titre'} » ?`)) return; T.splice(i,1); delete D.options.slides['tile:'+t.id]; save(); renderRatios(); } });
+  $('#tileAdd').onclick=()=>{ if(D.tiles.length>=TILE_MAX) return alert(`${TILE_MAX} tuiles au plus par dossier.`); const p=TILE_PRESETS[$('#tileModel').value]||TILE_PRESETS.blank, t=normTiles([JSON.parse(JSON.stringify(p.t))])[0];
+    t.terms.forEach(x=>{ if(x.t==='sum') x.refs=x.refs.filter(r=>refVal({v:{}},r)!=null); }); D.tiles.push(t); save(); renderRatios();
+    setTimeout(()=>{ const el=document.querySelector(`#tileGrid [data-tile="${CSS.escape(t.id)}"]`); if(el){ el.scrollIntoView({block:'start',behavior:'smooth'}); const ti=el.querySelector('input.ttl'); if(ti&&!t.title) ti.focus(); } },50); };
+  $('#tileModel').innerHTML=Object.entries(TILE_PRESETS).map(([k,v])=>`<option value="${k}">${esc(v.l)}</option>`).join(''); }
 
 /* Couleurs de restitution : N (couleur pleine) / N-1 (gris clair cerné) / N-2 – pilotées par l'onglet Style */
 let YC={N:'#4A5568',N1:'#CECECF',N2:'#969AA1'}, YS={N1:'#A2A2A3'};
@@ -776,7 +964,83 @@ function nextBilCode(){ let i=1; while(D.plan.bil.some(b=>b.c==='B'+i)) i++; ret
 function moveIn(arr,item,dir,same){ const idx=arr.indexOf(item); let j=idx+dir; while(j>=0&&j<arr.length&&!same(arr[j])) j+=dir; if(j<0||j>=arr.length) return; arr[idx]=arr[j]; arr[j]=item; }
 function dropTarget(c){ // supprime les règles et imputations forcées visant une rubrique / un poste supprimé
   D.plan.rules=D.plan.rules.filter(r=>r[1]!==c); for(const n in D.overrides) if(D.overrides[n]===c) delete D.overrides[n];
-  if(D.options.varCh) delete D.options.varCh[c]; }
+  if(D.options.varCh) delete D.options.varCh[c];
+  if(D.plan.layout){ D.plan.layout=D.plan.layout.filter(x=>!(x.t==='rub'&&x.c===c)); D.plan.layout.forEach(x=>{ if(x.t==='cum') x.comp=x.comp.filter(([k])=>k!=='r:'+c); }); }
+  (D.tiles||[]).forEach(t=>t.terms.forEach(x=>{ if(x.t==='sum') x.refs=x.refs.filter(k=>k!=='r:'+c); })); }
+/* ---- Structure de restitution personnalisée ---- */
+function layCustom(){ if(!D.plan.layout) D.plan.layout=JSON.parse(JSON.stringify(pl().layout)); return D.plan.layout; } // la première modification fige la structure par défaut
+/* Place une rubrique (nouvelle ou changée de catégorie) dans une structure personnalisée : après la dernière rubrique de sa catégorie,
+   et dans chaque cumul qui comprend déjà toutes les autres rubriques de cette catégorie avec le même signe */
+function layPlaceRub(c){ const L=D.plan.layout; if(!L) return;
+  const i=L.findIndex(x=>x.t==='rub'&&x.c===c); if(i>=0) L.splice(i,1);
+  L.forEach(x=>{ if(x.t==='cum') x.comp=x.comp.filter(([k])=>k!=='r:'+c); });
+  layInsertRub(L,D.plan.rub,c);
+  const r=D.plan.rub.find(y=>y.c===c); if(!r) return; const peers=D.plan.rub.filter(y=>y.cat===r.cat&&y.c!==c).map(y=>'r:'+y.c); if(!peers.length) return;
+  L.forEach(x=>{ if(x.t!=='cum') return; const m=new Map(x.comp), sg=m.get(peers[0]); if(sg==null||!peers.every(p=>m.get(p)===sg)) return;
+    let at=-1; x.comp.forEach(([k],j)=>{ if(peers.includes(k)) at=j; }); x.comp.splice(at+1,0,['r:'+c,sg]); }); }
+/* Contrôle : la dernière ligne « Résultat » de la structure doit valoir produits − charges (toutes rubriques) */
+function layControl(){ const P=pl(), tg=[...P.layout].reverse().find(x=>x.t==='cum'&&x.st==='res'); if(!tg) return {tg:null,miss:[]};
+  const co=cumCoefs(tg.id), cN=compute('N');
+  const miss=D.plan.rub.map(r=>{ const exp=CAT_CH[r.cat]?-1:1, eff=co[r.c]||0; return exp===eff?null:{r,exp,eff,imp:cN?(eff-exp)*natSign(r.c)*(cN.v[r.c]||0):null}; }).filter(Boolean);
+  return {tg,miss}; }
+function layCompLbl(ref){ const P=pl(); if(ref.startsWith('r:')){ const r=P.rub[ref.slice(2)]; return r?r.l:'?'; } const x=P.lay[ref.slice(2)]; return x?'Σ '+x.l:'?'; }
+function layWouldCycle(id,ref){ if(!ref.startsWith('k:')) return false; const P=pl(), seen=new Set();
+  const go=k=>{ if(k===id) return true; if(seen.has(k)) return false; seen.add(k); const x=P.lay[k]; return !!x&&(x.comp||[]).some(([r])=>r.startsWith('k:')&&go(r.slice(2))); }; return go(ref.slice(2)); }
+const openComp=new Set();
+function renderLayout(){
+  const box=$('#parLay'); if(!box) return; const P=pl(), custom=!!D.plan.layout, ctl=layControl();
+  const mv=id=>`<span class="grip">⠿</span><button class="mini" data-lmv="${esc(id)}" data-d="-1" title="Monter">▲</button> <button class="mini" data-lmv="${esc(id)}" data-d="1" title="Descendre">▼</button>`;
+  const del=id=>`<button class="danger mini" data-ldel="${esc(id)}">Supprimer</button>`;
+  let h=`<div class="${custom?'warn':'ok'}" style="margin-top:0">${custom?'<b>Structure personnalisée</b> : l\'ordre des catégories et des rubriques ci-dessus ne modifie plus la présentation du compte de résultat (une rubrique ajoutée ou changée de catégorie est placée après la dernière rubrique de sa catégorie et ajoutée aux cumuls qui comprennent toutes les autres rubriques de cette catégorie).':'<b>Structure par défaut</b> : elle suit l\'ordre des catégories et des rubriques ci-dessus. Toute modification ci-dessous crée une structure personnalisée.'}</div>`;
+  if(ctl.tg&&ctl.miss.length) h+=`<div class="warn"><b>Contrôle :</b> la ligne « ${esc(ctl.tg.l)} » ne correspond pas à produits − charges pour ${ctl.miss.length} rubrique(s) : ${ctl.miss.map(m=>`${esc(m.r.c+' – '+m.r.l)} (attendu ${m.exp>0?'+':'−'}, retenu ${m.eff>0?'+'+m.eff:m.eff<0?'−'+(-m.eff):'absent'}${m.imp!=null&&Math.abs(m.imp)>=0.5?', incidence N '+sgn(m.imp):''})`).join(' ; ')}. Revoyez ses composantes.</div>`;
+  else if(!ctl.tg) h+='<div class="warn"><b>Contrôle :</b> aucune ligne de cumul de type « Résultat » dans la structure.</div>';
+  h+='<table class="t par lay"><tr><th style="width:92px">Ordre</th><th class="l" style="width:90px">Type</th><th class="l">Libellé</th><th class="l">Composition / format</th><th></th></tr>';
+  P.layout.forEach(x=>{ const id=esc(x.id);
+    if(x.t==='rub'){ const r=P.rub[x.c]; if(!r) return;
+      h+=`<tr data-li="${id}"><td>${mv(x.id)}</td><td class="l"><span class="ltag rub">RUBRIQUE</span></td><td class="l">${esc(r.c)} – ${esc(r.l)}</td><td class="l muted">${esc(CAT_LBL[r.cat])} (${CAT_CH[r.cat]?'charge':'produit'})</td><td class="muted" title="Supprimer la rubrique dans le tableau « Rubriques du compte de résultat »">—</td></tr>`; }
+    else if(x.t==='cum'){ const op=openComp.has(x.id);
+      h+=`<tr data-li="${id}" class="k-cum"><td>${mv(x.id)}</td><td class="l"><span class="ltag cum">CUMUL</span></td><td class="l"><input type="text" data-ll="${id}" value="${esc(x.l)}" style="width:100%;min-width:240px;font-weight:700"></td>
+        <td class="l"><select data-lst="${id}"><option value="tot" ${x.st!=='res'?'selected':''}>Sous-total</option><option value="res" ${x.st==='res'?'selected':''}>Résultat</option></select> <button class="mini" data-lcomp="${id}">${op?'Masquer':'Composantes'} (${x.comp.length})</button> <span class="muted">${esc(x.comp.slice(0,4).map(([r,s])=>(s<0?'− ':'+ ')+layCompLbl(r)).join(' '))}${x.comp.length>4?' …':''}</span></td><td>${del(x.id)}</td></tr>`;
+      if(op){ const cm=new Map(x.comp);
+        const opts=P.layout.filter(y=>(y.t==='rub'&&P.rub[y.c])||(y.t==='cum'&&y.id!==x.id)).map(y=>{ const ref=y.t==='rub'?'r:'+y.c:'k:'+y.id, s=cm.get(ref), cyc=y.t==='cum'&&layWouldCycle(x.id,ref);
+          return `<label${cyc?' style="opacity:.4" title="Référence circulaire"':''}><input type="checkbox" data-cc="${id}" data-ref="${esc(ref)}" ${s?'checked':''} ${cyc?'disabled':''}><select data-cs="${id}" data-ref="${esc(ref)}"><option value="1" ${s!==-1?'selected':''}>+</option><option value="-1" ${s===-1?'selected':''}>−</option></select>${y.t==='cum'?'<b>Σ '+esc(y.l)+'</b>':esc(P.rub[y.c].l)}</label>`; }).join('');
+        h+=`<tr class="k-comp"><td></td><td colspan="4"><div class="comp">${opts}</div><div class="muted" style="margin-top:4px">Valeurs naturelles (produits et charges positifs) : ex. Résultat = + produits − charges ; Charges d'exploitation = + chaque rubrique de charges.</div></td></tr>`; } }
+    else if(x.t==='ttl') h+=`<tr data-li="${id}" class="k-ttl"><td>${mv(x.id)}</td><td class="l"><span class="ltag ttl">TITRE</span></td><td class="l"><input type="text" data-ll="${id}" value="${esc(x.l)}" style="width:100%;min-width:240px"></td><td></td><td>${del(x.id)}</td></tr>`;
+    else if(x.t==='blank') h+=`<tr data-li="${id}"><td>${mv(x.id)}</td><td class="l"><span class="ltag blank">ESPACE</span></td><td class="l muted">(ligne vide : PDF du compte de résultat)</td><td class="l"><select data-lsz="${id}"><option value="1" ${x.sz!==0.5?'selected':''}>Espace simple</option><option value="0.5" ${x.sz===0.5?'selected':''}>Demi-espace</option></select></td><td>${del(x.id)}</td></tr>`;
+    else h+=`<tr data-li="${id}" class="k-cum"><td>${mv(x.id)}</td><td class="l"><span class="ltag fix">CALCULÉ</span></td><td class="l">Charges d'exploitation fixes <span class="muted">(non cochées « Ch. var. »)</span></td><td></td><td>${del(x.id)}</td></tr>`; });
+  box.innerHTML=h+'</table>'+`<div class="row" style="margin-top:10px"><input type="text" id="newLayLbl" placeholder="Libellé de la nouvelle ligne" style="min-width:260px"><button class="mini" id="layAddCum">+ Cumul</button><button class="mini" id="layAddTtl">+ Titre</button><button class="mini" id="layAddBlank">+ Espace</button>${P.layout.some(x=>x.t==='fix')?'':'<button class="mini" id="layAddFix">+ Charges d\'exploitation fixes</button>'}<span class="muted">La ligne est ajoutée en fin de structure : faites-la glisser à l'emplacement voulu. Les rubriques s'ajoutent dans le tableau « Rubriques du compte de résultat ».</span><span style="flex:1"></span><button class="danger" id="layDef" ${custom?'':'disabled'}>Rétablir la structure par défaut</button></div>`;
+  const L=id=>layCustom().find(x=>x.id===id);
+  box.querySelectorAll('[data-ll]').forEach(el=>el.onchange=()=>{ const v=el.value.trim(); const x=L(el.dataset.ll); if(!x) return; if(x.t==='cum'&&!v){ el.value=x.l; return; } x.l=v; planChanged(); });
+  box.querySelectorAll('[data-lst]').forEach(el=>el.onchange=()=>{ L(el.dataset.lst).st=el.value; planChanged(); });
+  box.querySelectorAll('[data-lsz]').forEach(el=>el.onchange=()=>{ L(el.dataset.lsz).sz=+el.value; planChanged(); });
+  box.querySelectorAll('[data-lcomp]').forEach(el=>el.onclick=()=>{ const id=el.dataset.lcomp; openComp.has(id)?openComp.delete(id):openComp.add(id); renderLayout(); });
+  const setComp=(id,ref)=>{ const on=box.querySelector(`[data-cc="${CSS.escape(id)}"][data-ref="${CSS.escape(ref)}"]`).checked, s=+box.querySelector(`[data-cs="${CSS.escape(id)}"][data-ref="${CSS.escape(ref)}"]`).value, x=L(id);
+    x.comp=x.comp.filter(([r])=>r!==ref); if(on){ const ord=D.plan.layout.map(y=>y.t==='rub'?'r:'+y.c:'k:'+y.id); x.comp.push([ref,s]); x.comp.sort((a,b)=>ord.indexOf(a[0])-ord.indexOf(b[0])); } planChanged(); };
+  box.querySelectorAll('[data-cc]').forEach(el=>el.onchange=()=>setComp(el.dataset.cc,el.dataset.ref));
+  box.querySelectorAll('[data-cs]').forEach(el=>el.onchange=()=>{ const cb=box.querySelector(`[data-cc="${CSS.escape(el.dataset.cs)}"][data-ref="${CSS.escape(el.dataset.ref)}"]`); if(cb.checked) setComp(el.dataset.cs,el.dataset.ref); });
+  box.querySelectorAll('[data-ldel]').forEach(el=>el.onclick=()=>{ const a=layCustom(), x=a.find(y=>y.id===el.dataset.ldel); if(!x) return;
+    if(x.t==='cum'){ const used=a.filter(y=>y.t==='cum'&&y.comp.some(([k])=>k==='k:'+x.id)).length, ut=(D.tiles||[]).filter(t=>t.terms.some(z=>(z.t==='k'&&z.ref===x.id)||(z.t==='sum'&&z.refs.includes('k:'+x.id)))).length;
+      if(!confirm(`Supprimer le cumul « ${x.l} » ?`+(used||ut?`\nIl est utilisé par ${used} autre(s) cumul(s) et ${ut} tuile(s) de ratios libres : ces références seront retirées.`:''))) return;
+      a.forEach(y=>{ if(y.t==='cum') y.comp=y.comp.filter(([k])=>k!=='k:'+x.id); }); }
+    D.plan.layout=a.filter(y=>y!==x); planChanged(); });
+  box.querySelectorAll('[data-lmv]').forEach(el=>el.onclick=()=>{ const a=layCustom(), x=a.find(y=>y.id===el.dataset.lmv), i=a.indexOf(x), j=i+(+el.dataset.d); if(j<0||j>=a.length) return; a[i]=a[j]; a[j]=x; planChanged(); });
+  const add=(t)=>{ const l=$('#newLayLbl').value.trim(), a=layCustom();
+    if(t==='cum') a.push({id:lid(),t,l:l||'Nouveau cumul',st:'tot',comp:[]}); else if(t==='ttl') a.push({id:lid(),t,l:l||'Titre'}); else if(t==='blank') a.push({id:lid(),t,sz:1}); else a.push({id:lid(),t:'fix'});
+    if(t==='cum') openComp.add(a[a.length-1].id); planChanged(); setTimeout(()=>{ const rows=box.querySelectorAll('tr[data-li]'); rows.length&&rows[rows.length-1].scrollIntoView({block:'center'}); },60); };
+  $('#layAddCum').onclick=()=>add('cum'); $('#layAddTtl').onclick=()=>add('ttl'); $('#layAddBlank').onclick=()=>add('blank'); const af=$('#layAddFix'); if(af) af.onclick=()=>add('fix');
+  $('#layDef').onclick=()=>{ if(!confirm('Rétablir la structure par défaut du compte de résultat ?\nLes cumuls, titres et espaces personnalisés seront supprimés (les tuiles de ratios libres qui y font référence afficheront « référence introuvable », sauf pour les cumuls par défaut).')) return; D.plan.layout=null; planChanged(); };
+  initLayDrag(box); }
+/* Glisser-déposer des lignes de la structure */
+function initLayDrag(box){ const tbl=box.querySelector('table'); if(!tbl) return; let src=null,tgt=null,after=false;
+  const clear=()=>tbl.querySelectorAll('.dropB,.dropA').forEach(r=>r.classList.remove('dropB','dropA'));
+  tbl.addEventListener('mousedown',e=>{ const tr=e.target.closest('tr[data-li]'); if(tr&&!e.target.closest('input,select,textarea,button,option,label')) tr.draggable=true; });
+  tbl.addEventListener('mouseup',()=>tbl.querySelectorAll('tr[draggable]').forEach(r=>r.removeAttribute('draggable')));
+  tbl.addEventListener('dragstart',e=>{ src=e.target.closest&&e.target.closest('tr[data-li]'); if(!src){e.preventDefault();return;} e.dataTransfer.effectAllowed='move'; try{e.dataTransfer.setData('text/plain',src.dataset.li);}catch(_){} setTimeout(()=>src&&src.classList.add('dragging'),0); });
+  tbl.addEventListener('dragover',e=>{ if(!src) return; const tr=e.target.closest('tr[data-li]'); clear(); tgt=null; if(!tr||tr===src) return; e.preventDefault(); e.dataTransfer.dropEffect='move'; tgt=tr; const rc=tr.getBoundingClientRect(); after=e.clientY>rc.top+rc.height/2; tr.classList.add(after?'dropA':'dropB'); });
+  tbl.addEventListener('dragleave',e=>{ if(!tbl.contains(e.relatedTarget)) clear(); });
+  tbl.addEventListener('drop',e=>{ e.preventDefault(); clear(); if(!src||!tgt) return; const a=layCustom(), x=a.find(y=>y.id===src.dataset.li), y=a.find(z=>z.id===tgt.dataset.li); if(!x||!y) return;
+    a.splice(a.indexOf(x),1); a.splice(a.indexOf(y)+(after?1:0),0,x); planChanged(); });
+  tbl.addEventListener('dragend',()=>{ clear(); if(src){ src.classList.remove('dragging'); src.removeAttribute('draggable'); } src=null; tgt=null; }); }
 function usage(c){ let ov=0; for(const n in D.overrides) if(D.overrides[n]===c) ov++; return {ov,ru:D.plan.rules.filter(r=>r[1]===c).length}; }
 function renderParam(){
   $('#parDos').textContent=dosLabel({name:D.company.name});
@@ -817,14 +1081,14 @@ function renderParam(){
   const rubOf=c=>D.plan.rub.find(r=>r.c===c), bilOf=c=>D.plan.bil.find(x=>x.c===c);
   // Événements – rubriques
   document.querySelectorAll('[data-rl]').forEach(el=>el.onchange=()=>{const r=rubOf(el.dataset.rl), v=el.value.trim(); if(!v){el.value=r.l;return;} if(v===r.l) return; r.l=v; planChanged();});
-  document.querySelectorAll('[data-rc]').forEach(el=>el.onchange=()=>{const r=rubOf(el.dataset.rc); const a=D.plan.rub; a.splice(a.indexOf(r),1); r.cat=el.value; a.push(r); planChanged();});
+  document.querySelectorAll('[data-rc]').forEach(el=>el.onchange=()=>{const r=rubOf(el.dataset.rc); const a=D.plan.rub; a.splice(a.indexOf(r),1); r.cat=el.value; a.push(r); layPlaceRub(r.c); planChanged();});
   document.querySelectorAll('[data-cmv]').forEach(el=>el.onclick=()=>{const k=el.dataset.cmv; moveIn(D.plan.cats,k,+el.dataset.d,x=>x!==CAT_FIX&&CAT_CH[x]===CAT_CH[k]); planChanged();});
   const rco=$('#parCatDef'); if(rco) rco.onclick=()=>{ if(!confirm("Rétablir l'ordre d'origine des catégories du compte de résultat ?\n(L'ordre des rubriques au sein de chaque catégorie est conservé.)")) return; D.plan.cats=normCats(); planChanged(); };
   document.querySelectorAll('[data-rmv]').forEach(el=>el.onclick=()=>{const r=rubOf(el.dataset.rmv); moveIn(D.plan.rub,r,+el.dataset.d,x=>x.cat===r.cat); planChanged();});
   document.querySelectorAll('[data-rdel]').forEach(el=>el.onclick=()=>{const c=el.dataset.rdel, r=rubOf(c), u=usage(c);
     if(!confirm(`Supprimer la rubrique « ${c} – ${r.l} » ?`+(u.ru||u.ov?`\n${u.ru} règle(s) d'imputation et ${u.ov} imputation(s) forcée(s) la visant seront supprimées ; les comptes concernés repasseront en imputation automatique.`:''))) return;
     D.plan.rub=D.plan.rub.filter(x=>x!==r); dropTarget(c); planChanged();});
-  const addRub=k=>{const el=document.querySelector(`[data-radd="${k}"]`), v=el.value.trim(); if(!v){el.focus();return;} D.plan.rub.push({c:nextRubCode(),l:v,cat:k}); planChanged();};
+  const addRub=k=>{const el=document.querySelector(`[data-radd="${k}"]`), v=el.value.trim(); if(!v){el.focus();return;} const c=nextRubCode(); D.plan.rub.push({c,l:v,cat:k}); layPlaceRub(c); planChanged();};
   document.querySelectorAll('[data-raddb]').forEach(el=>el.onclick=()=>addRub(el.dataset.raddb));
   document.querySelectorAll('[data-radd]').forEach(el=>el.onkeydown=e=>{if(e.key==='Enter') addRub(el.dataset.radd);});
   // Événements – bilan
@@ -843,7 +1107,7 @@ function renderParam(){
   $('#parRuleAdd').onclick=()=>{const p=$('#parRuleP').value.trim(); if(!okP(p,-1)) return; D.plan.rules.push([p,$('#parRuleT').value]); planChanged();};
   $('#parRuleP').onkeydown=e=>{if(e.key==='Enter') $('#parRuleAdd').click();};
   initParDrag($('#parRub')); initParDrag($('#parBil'));
-  testRule();
+  renderLayout(); testRule();
 }
 /* Glisser-déposer des lignes du paramétrage (rubriques et postes du bilan) */
 function initParDrag(box){
@@ -881,11 +1145,11 @@ function initParDrag(box){
     if(s.dataset.dg==='bil'){ const a=D.plan.bil, x=a.find(y=>y.c===s.dataset.c), y=a.find(z=>z.c===t.dataset.c); if(!x||!y) return;
       a.splice(a.indexOf(x),1); a.splice(a.indexOf(y)+(af?1:0),0,x); planChanged(); return; }
     const a=D.plan.rub, r=a.find(x=>x.c===s.dataset.c); if(!r) return;
-    const cat=t.dataset.cat||t.dataset.dz; a.splice(a.indexOf(r),1); r.cat=cat;
+    const cat=t.dataset.cat||t.dataset.dz, moved=r.cat!==cat; a.splice(a.indexOf(r),1); r.cat=cat;
     if(t.dataset.dg==='rub'){ const y=a.find(x=>x.c===t.dataset.c); a.splice(a.indexOf(y)+(af?1:0),0,r); }
     else { const inCat=a.filter(x=>x.cat===cat&&x!==r);
       if(!inCat.length) a.push(r); else if(t.dataset.pos==='start') a.splice(a.indexOf(inCat[0]),0,r); else a.splice(a.indexOf(inCat[inCat.length-1])+1,0,r); }
-    planChanged(); });
+    if(moved) layPlaceRub(r.c); planChanged(); });
   tbl.addEventListener('dragend',()=>{ clear(); tbl.querySelectorAll('tr.dragging').forEach(r=>r.classList.remove('dragging')); if(src) src.removeAttribute('draggable'); src=null; tgt=null; });
 }
 function testRule(){ const el=$('#parTest'), out=$('#parTestRes'); if(!el||!out) return; const n=el.value.trim();
@@ -903,7 +1167,7 @@ async function importPlan(f){
     if(!src) throw new Error('fichier de paramétrage non reconnu'); const np=normalizePlan(src); if(!np) throw new Error('structure du paramétrage invalide');
     const from=j.denomination||(j.data&&j.data.company&&j.data.company.name)||'fichier importé';
     if(!confirm(`Remplacer le paramétrage du dossier « ${dosLabel({name:D.company.name})} » par celui de « ${from} » ?\n(${np.rub.length} rubriques, ${np.bil.length} postes du bilan, ${np.rules.length} règles)\nLes imputations forcées visant une rubrique absente du paramétrage importé seront supprimées.`)) return;
-    D.plan=np; PL=null; for(const n in D.overrides) if(!validCat(D.overrides[n])) delete D.overrides[n];
+    D.plan=np; PL=null; CATC.clear(); for(const n in D.overrides) if(!validCat(D.overrides[n])) delete D.overrides[n];
     planChanged(); $('#parMsg').innerHTML=`<div class="ok">Paramétrage importé depuis « ${esc(f.name)} ».</div>`;
   }catch(err){ $('#parMsg').innerHTML=`<div class="warn">Import impossible : ${esc(err.message)}</div>`; } }
 
@@ -1069,14 +1333,14 @@ function compareSlide(id,title,vN,vN1,caN,caN1,o={}){const {extra='',note=null}=
 function buildSlides(){
   pageNo=0; const out=[]; const S=D.options.slides; const co=D.company;
   const cN=compute('N'), c1=compute('N1'), c2=compute('N2');
-  const on=k=>S[k]!==false;
+  const on=k=>S[k]!==false; const B={};
   if(!cN){ return [frame('Aucune donnée',`<div class="cmt" style="font-size:20px">Chargez au moins le FEC de l'exercice N pour générer le diaporama.</div>`)].map(h=>({id:'none',h})); }
   const caN=cN.r.ca, ca1=c1?c1.r.ca:null;
-  if(on('cover')){ pageNo++; const nm=((co.forme?co.forme+' ':'')+(co.name||'Société'));
+  B.cover=()=>{ pageNo++; const nm=((co.forme?co.forme+' ':'')+(co.name||'Société'));
     out.push({id:'cover',h:`<div class="slide s-cover"><div class="left">${LOGO?`<img src="${LOGO}" alt="Cabinet">`:''}</div>${co.logo?`<div class="clogo"><img src="${co.logo}" alt=""></div>`:''}<div class="tbox"><div class="ttl ${nm.length>75?'s':nm.length>40?'m':''}">${esc(nm)}</div><div class="sub">Présentation de vos principaux indicateurs financiers</div></div>
     <div class="meta"><b>${esc(co.activite||'')}</b>${co.franchise?' – '+esc(co.franchise):''}<br>${esc(co.adresse||'')}${co.cpville?' – '+esc(co.cpville):''}</div><div class="bottom"></div>
     <div class="right"><div class="k">Exercice</div><div class="yr">${esc(yearLbl('N'))}</div><div class="info">Clos le <b>${fmtDate(cN.e.end)}</b>${c1?'<br>Comparatif : exercice clos le '+fmtDate(c1.e.end):''}${co.dateEntretien?'<br>Entretien du <b>'+isoToFr(co.dateEntretien)+'</b>':''}${co.presentateur?'<br>Présenté par <b>'+esc(co.presentateur)+'</b>':''}${CAB_NM?'<br><br>'+esc(CAB_NM):''}</div></div></div>`}); }
-  if(on('kpi')){ const v=ca1!=null?caN-ca1:null; const rp=div(cN.r.rnet,caN);
+  B.kpi=()=>{ const v=ca1!=null?caN-ca1:null; const rp=div(cN.r.rnet,caN);
     out.push({id:'kpi',h:frame('Votre société en quelques chiffres',`
      <div class="scard blue" style="position:absolute;left:60px;top:0;width:470px;height:250px;padding:30px 36px"><div style="font-size:26px;font-weight:600">Chiffre d'affaires</div><div style="font-size:48px;font-weight:800;margin-top:10px">${eur(caN)}</div>${v!=null?`<div style="font-size:30px;font-weight:700">${(v>0?'+':'')+pct(div(v,ca1))}</div><div style="opacity:.8;font-size:15px">${v>=0?'Hausse':'Baisse'} de ${eur(Math.abs(v))}</div>`:''}</div>
      <div class="scard" style="position:absolute;left:550px;top:0;width:330px;height:118px"><div style="font-size:19px;font-weight:600;color:#1A171B">Résultat d'exploitation</div><div class="bigv" style="font-size:34px">${eur(cN.r.rex)}</div><div class="muted">${pct(div(cN.r.rex,caN),2)} du CA</div></div>
@@ -1085,51 +1349,90 @@ function buildSlides(){
      <div class="scard blue" style="position:absolute;left:60px;top:268px;width:370px;height:240px;text-align:center;padding-top:40px"><div style="font-size:22px">Trésorerie nette</div><div style="font-size:40px;font-weight:800">${eur(cN.B.tresoNette)}</div>${c1?`<div style="opacity:.8">${yearLbl('N1')} : ${eur(c1.B.tresoNette)}</div>`:''}</div>
      <div class="scard" style="position:absolute;left:450px;top:268px;width:370px;height:240px;text-align:center;padding-top:40px"><div style="font-size:22px;color:#1A171B;font-weight:600">Capitaux propres</div><div class="bigv">${eur(cN.B.cp)}</div>${c1?`<div class="muted">${yearLbl('N1')} : ${eur(c1.B.cp)}</div>`:''}</div>
      <div class="scard" style="position:absolute;left:840px;top:268px;width:360px;height:240px;text-align:center;padding-top:40px"><div style="font-size:22px;color:#1A171B;font-weight:600">Charges de personnel*</div><div class="bigv">${eur(cN.r.pers)}</div><div class="muted">${pct(div(cN.r.pers,caN),1)} du CA</div></div>`)}); }
-  if(on('bilan')){ const B0=cN.B, B1=c1?c1.B:null;
+  B.bilan=()=>{ const B0=cN.B, B1=c1?c1.B:null;
     out.push({id:'bilan',h:frame('Bilan',`<div class="scard" style="position:absolute;left:0;top:0;width:${B1?600:1220}px;height:470px"><div style="font-size:22px;font-weight:300;color:var(--blue)"><span class="yr-tag yr-n" style="font-size:15px;margin-right:10px;vertical-align:3px">${yearLbl('N')}</span>Bilan au ${fmtDate(cN.e.end)}</div><div style="height:420px">${svgBilan(B0,{w:560,h:420})}</div></div>
      ${B1?`<div class="scard pale" style="position:absolute;left:620px;top:0;width:600px;height:470px"><div style="font-size:22px;font-weight:300;color:${ST.s_tn1}"><span class="yr-tag yr-n1" style="font-size:15px;margin-right:10px;vertical-align:3px">${yearLbl('N1')}</span>Bilan au ${fmtDate(c1.e.end)}</div><div style="height:420px">${svgBilan(B1,{w:560,h:420})}</div></div>`:''}
      ${D.comments.bilan?cmtBox('bilan','position:absolute;left:0;top:480px;width:1220px;height:60px;font-size:13px;padding:8px 14px'):''}`)}); }
-  if(on('ca')){ const pc=catCols(); const parts=(pl().byCat.CA||[]).map((i,j)=>({v:cN.v[i]||0,c:pc[j%pc.length],l:RUBL(i)}));
+  B.ca=()=>{ const pc=catCols(); const parts=(pl().byCat.CA||[]).map((i,j)=>({v:cN.v[i]||0,c:pc[j%pc.length],l:RUBL(i)}));
     const extra=`<div class="scard" style="position:absolute;left:0;top:40px;width:300px;height:310px;padding:10px 14px"><div style="font-weight:600;color:#1A171B">Répartition ${yearLbl('N')}</div><div style="text-align:center">${svgDonut(parts,{size:150,th:28})}</div><div style="font-size:12.5px">${parts.filter(p=>Math.abs(p.v)>0.5).map(p=>`<div><span style="display:inline-block;width:10px;height:10px;background:${p.c};border-radius:2px"></span> ${esc(p.l)} : <b>${pct(div(p.v,caN),0)}</b></div>`).join('')}</div></div>`;
     out.push({id:'ca',h:compareSlide('ca',"Chiffre d'affaires global",caN,ca1,caN,ca1,{extra,note:'',hidePct:true}).replace(/<div class="cmt"[^>]*>[\s\S]*?<\/div>/,'')}); }
-  if(on('camois')){ const ex=['N','N1'].filter(s=>exOf(s)); const caCats=caCatsUsed(ex);
+  B.camois=()=>{ const ex=['N','N1'].filter(s=>exOf(s)); const caCats=caCatsUsed(ex);
     out.push({id:'camois',h:frame("Chiffre d'affaires mensuel",`<div class="scard" style="position:absolute;left:0;top:0;right:0;height:${D.comments.camois?400:530}px">${svgStackedMonthly(monthLabels('N'),ex.map(s=>({n:yearLbl(s),cols:camCols(s,caCats.length),s:YS[s],data:monthlyByCat(s,caCats)})),caCats,{w:1180,h:D.comments.camois?355:485})}<div style="position:absolute;left:22px;right:22px;bottom:6px;font-size:10px;color:#838485">Rubriques de la catégorie « Chiffre d'affaires ».</div></div>${D.comments.camois?cmtBox('camois','position:absolute;left:0;top:415px;right:0;height:120px'):''}`)}); }
-  if(on('treso')){ const ex=['N','N1','N2'].filter(s=>exOf(s)); out.push({id:'treso',h:frame('Trésorerie quotidienne',`<div class="scard" style="position:absolute;left:0;top:0;right:0;height:${D.comments.treso?400:530}px;padding:10px 14px">${tresoHtml(ex,{N:YC.N,N1:YS.N1,N2:YC.N2},{w:1180,h:D.comments.treso?380:505,stats:false,dash:{N1:'8 5',N2:'2 4'}})}</div>${D.comments.treso?cmtBox('treso','position:absolute;left:0;top:415px;right:0;height:120px'):''}`)}); }
-  if(on('sig')){ const rows=[['ca',"Chiffre d'affaires",'hl'],['autresProd',"Autres produits d'exploitation"],['fonct','Charges de fonctionnement'],['impots','Impôts et taxes'],['pers','Charges de personnel*'],['gestion','Redevances & autres charges de gestion'],['dot','Dotations aux amortissements et provisions'],['rex',"Résultat d'exploitation",'hl'],['rfin','Résultat financier'],['rcour','Résultat courant'],['rexc','Résultat exceptionnel'],['is','Impôt sur les sociétés'],['rnet',"Résultat de l'exercice",'hl']];
+  B.treso=()=>{ const ex=['N','N1','N2'].filter(s=>exOf(s)); out.push({id:'treso',h:frame('Trésorerie quotidienne',`<div class="scard" style="position:absolute;left:0;top:0;right:0;height:${D.comments.treso?400:530}px;padding:10px 14px">${tresoHtml(ex,{N:YC.N,N1:YS.N1,N2:YC.N2},{w:1180,h:D.comments.treso?380:505,stats:false,dash:{N1:'8 5',N2:'2 4'}})}</div>${D.comments.treso?cmtBox('treso','position:absolute;left:0;top:415px;right:0;height:120px'):''}`)}); }
+  B.sig=()=>{ const rows=[['ca',"Chiffre d'affaires",'hl'],['autresProd',"Autres produits d'exploitation"],['fonct','Charges de fonctionnement'],['impots','Impôts et taxes'],['pers','Charges de personnel*'],['gestion','Redevances & autres charges de gestion'],['dot','Dotations aux amortissements et provisions'],['rex',"Résultat d'exploitation",'hl'],['rfin','Résultat financier'],['rcour','Résultat courant'],['rexc','Résultat exceptionnel'],['is','Impôt sur les sociétés'],['rnet',"Résultat de l'exercice",'hl']];
     let t=`<table class="stab"><tr><th></th><th><span style="background:var(--blue)">${yearLbl('N')}</span></th><th></th>${c1?`<th><span style="background:var(--s-tn1,#909192)">${yearLbl('N1')}</span></th><th></th>`:''}</tr>`; // étiquette de l'exercice au-dessus de la colonne montant
     rows.forEach(([k,l,cls],i)=>{t+=`<tr class="${cls||(i%2?'':'z')}"><td>${l}</td><td class="b">${eur(cN.sig[k])}</td><td>${pct(div(cN.sig[k],caN),2)}</td>${c1?`<td class="n1">${eur(c1.sig[k])}</td><td class="n1">${pct(div(c1.sig[k],ca1),2)}</td>`:''}</tr>`;});
     out.push({id:'sig',h:frame("Ratios d'activité",t+`</table><div class="muted" style="margin-top:6px;font-size:11.5px">* y compris rémunération chargée du dirigeant et management fees.</div>`)}); }
-  if(on('fonct')) out.push({id:'fonct',h:compareSlide('fonct','Charges de fonctionnement',cN.sig.fonct,c1?c1.sig.fonct:null,caN,ca1)});
-  if(on('ext')){ const codes=varCodes().filter(c=>Math.abs(cN.v[c]||0)>0.5||(c1&&Math.abs(c1.v[c]||0)>0.5));
+  B.fonct=()=>{ out.push({id:'fonct',h:compareSlide('fonct','Charges de fonctionnement',cN.sig.fonct,c1?c1.sig.fonct:null,caN,ca1)}) };
+  B.ext=()=>{ const codes=varCodes().filter(c=>Math.abs(cN.v[c]||0)>0.5||(c1&&Math.abs(c1.v[c]||0)>0.5));
     let t=`<table class="stab ${codes.length>17?'xs':codes.length>12?'sm':''}"><tr><th></th><th><span style="background:var(--blue)">${yearLbl('N')}</span></th><th style="color:${ST.s_sectx}">% CA</th>${c1?`<th><span style="background:var(--s-tn1,#909192)">${yearLbl('N1')}</span></th><th colspan="2"><span>Évolution</span></th>`:''}</tr>`;
     codes.forEach((c,i)=>{const a=-(cN.v[c]||0), b=c1?-(c1.v[c]||0):null; const d=b!=null?a-b:null; t+=`<tr class="${i%2?'':'z'}"><td>${esc(RUBL(c))}</td><td class="b">${eur(a)}</td><td class="sec">${pct(div(a,caN),1)}</td>${c1?`<td class="n1">${eur(b)}</td><td class="b">${sgn(d)}</td><td class="b">${b?(d>0?'+':'')+pct(div(d,Math.abs(b))):''}</td>`:''}</tr>`;});
     const ta=cN.sig.fonct, tb=c1?c1.sig.fonct:null; t+=`<tr class="hl"><td>TOTAL</td><td>${eur(ta)}</td><td>${pct(div(ta,caN),1)}</td>${c1?`<td>${eur(tb)}</td><td>${sgn(ta-tb)}</td><td>${(ta-tb>0?'+':'')+pct(div(ta-tb,Math.abs(tb)))}</td>`:''}</tr></table>`;
     out.push({id:'ext',h:frame('Charges externes (détail)',`<div style="position:absolute;left:330px;right:0;top:-20px">${t}</div>${cmtBox('ext','position:absolute;left:0;top:0;width:310px;height:520px')}`)}); }
-  if(on('perso')) out.push({id:'perso',h:compareSlide('perso','Charges de personnel*',cN.r.pers,c1?c1.r.pers:null,caN,ca1)});
-  if(on('exploit')) out.push({id:'exploit',h:compareSlide('exploit',"Charges d'exploitation",cN.sig.chExpl,c1?c1.sig.chExpl:null,caN,ca1)});
-  if(on('caf')) out.push({id:'caf',h:compareSlide('caf',"Capacité d'autofinancement",cN.r.caf,c1?c1.r.caf:null,caN,ca1)});
-  if(on('trend')&&c2){ const ex=['N','N1','N2'].filter(s=>exOf(s)); const C={N:cN,N1:c1,N2:c2}; const col={N:YC.N,N1:YC.N1,N2:YC.N2};
+  B.perso=()=>{ out.push({id:'perso',h:compareSlide('perso','Charges de personnel*',cN.r.pers,c1?c1.r.pers:null,caN,ca1)}) };
+  B.exploit=()=>{ out.push({id:'exploit',h:compareSlide('exploit',"Charges d'exploitation",cN.sig.chExpl,c1?c1.sig.chExpl:null,caN,ca1)}) };
+  B.caf=()=>{ out.push({id:'caf',h:compareSlide('caf',"Capacité d'autofinancement",cN.r.caf,c1?c1.r.caf:null,caN,ca1)}) };
+  B.trend=()=>{ if(!c2) return; const ex=['N','N1','N2'].filter(s=>exOf(s)); const C={N:cN,N1:c1,N2:c2}; const col={N:YC.N,N1:YC.N1,N2:YC.N2};
     const T=[['ca',"CA"],['pers','Personnel*'],['comm',commL()],['achats','Achats & ch. ext.'],['rex','Rés. exploitation'],['rnet','Résultat net'],['caf','CAF']];
     let t=`<table class="stab sm"><tr><th></th>${ex.map(s=>`<th><span style="background:${col[s]}">${yearLbl(s)}</span></th>`).join('')}<th><span>Var. ${yearLbl('N2')}→${yearLbl('N')}</span></th></tr>`;
     T.forEach(([k,l],i)=>{t+=`<tr class="${i%2?'':'z'}"><td>${l}</td>${ex.map(s=>`<td>${eur(C[s].r[k])}</td>`).join('')}<td class="b">${sgn(cN.r[k]-c2.r[k])}</td></tr>`;});
     out.push({id:'trend',h:frame('Évolution pluriannuelle',`<div class="scard" style="position:absolute;left:0;right:0;top:-10px;height:300px">${svgGrouped(T.map(x=>x[1]),ex.map(s=>({n:yearLbl(s),c:col[s],s:YS[s],vals:T.map(x=>C[s].r[x[0]])})),{w:1180,h:280})}</div><div style="position:absolute;left:0;right:0;top:305px">${t}</table></div>`)}); }
-  if(on('suspens')&&co.suspens.trim()) out.push({id:'suspens',h:frame('Points en suspens',`<div class="plist">${co.suspens.split(/\n/).filter(x=>x.trim()).map(x=>`<div class="pi"><span class="dot"></span>${esc(x)}</div>`).join('')}</div>`)});
+  B.suspens=()=>{ if(co.suspens.trim()) out.push({id:'suspens',h:frame('Points en suspens',`<div class="plist">${co.suspens.split(/\n/).filter(x=>x.trim()).map(x=>`<div class="pi"><span class="dot"></span>${esc(x)}</div>`).join('')}</div>`)}) };
   const bul=(txt)=>`<div class="plist">${txt.split(/\n/).filter(x=>x.trim()).map(x=>`<div class="pi"><span class="dot"></span>${esc(x)}</div>`).join('')}</div>`;
-  if(on('remarques')&&(co.remarques||'').trim()) out.push({id:'remarques',h:frame('Remarques et améliorations',bul(co.remarques))});
-  if(on('nouveautes')&&(co.nouveautes||'').trim()) out.push({id:'nouveautes',h:frame('Nouveautés',bul(co.nouveautes))});
-  if(on('projets')&&co.projets.trim()) out.push({id:'projets',h:frame('Projets '+(+yearLbl('N')+1||''),`<div class="plist">${co.projets.split(/\n/).filter(x=>x.trim()).map((x,i)=>`<div class="pi"><span class="num">${i+1}</span>${esc(x)}</div>`).join('')}</div>`)});
+  B.remarques=()=>{ if((co.remarques||'').trim()) out.push({id:'remarques',h:frame('Remarques et améliorations',bul(co.remarques))}) };
+  B.nouveautes=()=>{ if((co.nouveautes||'').trim()) out.push({id:'nouveautes',h:frame('Nouveautés',bul(co.nouveautes))}) };
+  B.projets=()=>{ if(co.projets.trim()) out.push({id:'projets',h:frame('Projets '+(+yearLbl('N')+1||''),`<div class="plist">${co.projets.split(/\n/).filter(x=>x.trim()).map((x,i)=>`<div class="pi"><span class="num">${i+1}</span>${esc(x)}</div>`).join('')}</div>`)}) };
+  slideOrder().forEach(id=>{ if(!on(id)) return; if(id.startsWith('tile:')){ const t=D.tiles.find(x=>'tile:'+x.id===id); if(t) out.push({id,h:tileSlide(t,cN,c1,c2)}); } else if(B[id]) B[id](); });
   return out;
 }
 const COMMENTABLE=new Set(['treso','bilan','camois','fonct','ext','perso','exploit','caf']);
+/* ---- Composition du diaporama : ordre (glisser-déposer) et sélection des diapositives, tuiles de ratios libres comprises ---- */
+function defaultSlideOrder(){ const ids=SLIDES.map(s=>s[0]), i=ids.indexOf('suspens'); ids.splice(i<0?ids.length:i,0,...D.tiles.map(t=>'tile:'+t.id)); return ids; }
+function slideOrder(){ const def=defaultSlideOrder(), st=D.options.slideOrder; if(!Array.isArray(st)) return def; const valid=new Set(def), out=[];
+  st.forEach(id=>{ if(valid.has(id)&&!out.includes(id)) out.push(id); });
+  def.forEach((id,i)=>{ if(out.includes(id)) return; let j=i-1; while(j>=0&&!out.includes(def[j])) j--; out.splice(j<0?0:out.indexOf(def[j])+1,0,id); }); // élément nouveau : placé après son prédécesseur dans l'ordre par défaut
+  return out; }
+const SLIDE_COND={trend:"générée si l'exercice N-2 est chargé",suspens:"générée si renseignée (onglet 4. Commentaires)",remarques:"générée si renseignée (onglet 4. Commentaires)",nouveautes:"générée si renseignée (onglet 4. Commentaires)",projets:"générée si renseignée (onglet 4. Commentaires)"};
+function slideLbl(id){ if(id.startsWith('tile:')){ const t=D.tiles.find(x=>'tile:'+x.id===id); return t?(t.title||'Ratio sans titre'):id; } return (SLIDES.find(s=>s[0]===id)||[id,id])[1]; }
 function renderSlideChk(){
-  $('#slideChk').innerHTML=SLIDES.map(([k,l])=>`<label class="row"><input type="checkbox" data-sl="${k}" ${D.options.slides[k]!==false?'checked':''}> ${l}</label>`).join('');
-  document.querySelectorAll('[data-sl]').forEach(el=>el.onchange=()=>{D.options.slides[el.dataset.sl]=el.checked; save(); renderPreview();});
-}
+  const ord=slideOrder(), box=$('#slideList'); if(!box) return; const S=D.options.slides; let n=0;
+  box.innerHTML=ord.map((id,i)=>{ const on=S[id]!==false, tl=id.startsWith('tile:');
+    return `<li data-sid="${esc(id)}" class="${on?'':'off'}"><span class="grip" title="Cliquer-glisser pour déplacer">⠿</span><span class="no">${on?++n:''}</span><label class="row"><input type="checkbox" data-sl="${esc(id)}" ${on?'checked':''}> ${esc(slideLbl(id))}</label>${tl?'<span class="badge b-force">Ratio libre</span>':''}${SLIDE_COND[id]?`<span class="muted">${SLIDE_COND[id]}</span>`:''}<span style="flex:1"></span><button class="mini" data-smv="-1" ${i?'':'disabled'} title="Monter">▲</button><button class="mini" data-smv="1" ${i<ord.length-1?'':'disabled'} title="Descendre">▼</button></li>`; }).join('');
+  $('#slideDefInfo').textContent=Array.isArray(D.options.slideOrder)||Object.entries(S).some(([k,v])=>v===false)?'Composition personnalisée.':'Présentation par défaut.'; }
+function moveSlide(id,to){ const o=slideOrder(), i=o.indexOf(id); if(i<0) return; o.splice(i,1); o.splice(Math.max(0,Math.min(o.length,to)),0,id); D.options.slideOrder=o; save(); renderSlideChk(); }
+function slideListEvents(){ const box=$('#slideList'); let src=null, tgt=null, after=false;
+  const clear=()=>box.querySelectorAll('.dropB,.dropA').forEach(r=>r.classList.remove('dropB','dropA'));
+  box.addEventListener('change',e=>{ const el=e.target; if(!el.dataset.sl) return; D.options.slides[el.dataset.sl]=el.checked; save(); renderSlideChk(); });
+  box.addEventListener('click',e=>{ const b=e.target.closest('[data-smv]'); if(!b) return; const id=b.closest('li').dataset.sid; moveSlide(id,slideOrder().indexOf(id)+(+b.dataset.smv)); });
+  box.addEventListener('mousedown',e=>{ const li=e.target.closest('li[data-sid]'); if(li&&!e.target.closest('input,button,label')) li.draggable=true; });
+  box.addEventListener('mouseup',()=>box.querySelectorAll('li[draggable]').forEach(r=>r.removeAttribute('draggable')));
+  box.addEventListener('dragstart',e=>{ src=e.target.closest&&e.target.closest('li[data-sid]'); if(!src){ e.preventDefault(); return; } e.dataTransfer.effectAllowed='move'; try{e.dataTransfer.setData('text/plain',src.dataset.sid);}catch(_){} setTimeout(()=>src&&src.classList.add('dragging'),0); });
+  box.addEventListener('dragover',e=>{ if(!src) return; const li=e.target.closest('li[data-sid]'); clear(); tgt=null; if(!li||li===src) return; e.preventDefault(); e.dataTransfer.dropEffect='move'; tgt=li; const r=li.getBoundingClientRect(); after=e.clientY>r.top+r.height/2; li.classList.add(after?'dropA':'dropB'); });
+  box.addEventListener('dragleave',e=>{ if(!box.contains(e.relatedTarget)) clear(); });
+  box.addEventListener('drop',e=>{ e.preventDefault(); clear(); if(!src||!tgt) return; const id=src.dataset.sid, o=slideOrder().filter(x=>x!==id); moveSlide(id,o.indexOf(tgt.dataset.sid)+(after?1:0)); });
+  box.addEventListener('dragend',()=>{ clear(); if(src){ src.classList.remove('dragging'); src.removeAttribute('draggable'); } src=null; tgt=null; });
+  $('#slideDef').onclick=()=>{ if(!confirm('Revenir à la présentation par défaut du diaporama ?\nToutes les diapositives sont cochées et remises dans l\'ordre d\'origine (les tuiles de ratios libres avant les commentaires de fin de présentation). Les commentaires ne sont pas modifiés.')) return;
+    D.options.slideOrder=null; D.options.slides=Object.fromEntries(SLIDES.map(s=>[s[0],true])); save(); renderSlideChk(); }; }
+let restSub='comp';
+function showRestSub(k){ restSub=k; document.querySelectorAll('#restSub [data-rs]').forEach(b=>b.classList.toggle('on',b.dataset.rs===k)); $('#rs-comp').hidden=k!=='comp'; $('#rs-prev').hidden=k!=='prev'; if(k==='prev') renderPreview(); else renderSlideChk(); }
 function renderPreview(){
   const sl=buildSlides();
-  $('#preview').innerHTML=sl.map(s=>`<div class="pv"><div class="holder">${s.h}</div>${COMMENTABLE.has(s.id)?`<textarea data-cm="${s.id}" placeholder="${esc(autoComment(s.id)?'Laissé vide, l\'analyse automatique est affichée :\n'+autoComment(s.id):'Commentaire affiché sur cette diapositive…')}">${esc(D.comments[s.id]||'')}</textarea>`:''}</div>`).join('');
+  $('#preview').innerHTML=sl.map(s=>{ const tl=s.id.startsWith('tile:')?D.tiles.find(x=>'tile:'+x.id===s.id):null;
+    return `<div class="pv"><div class="holder">${s.h}</div>${tl?`<textarea data-tcm="${esc(tl.id)}" placeholder="Commentaire de la tuile « ${esc(tl.title||'Ratio sans titre')} » (également modifiable dans l'onglet Ratios libres)…">${esc(tl.comment)}</textarea>`:COMMENTABLE.has(s.id)?`<textarea data-cm="${s.id}" placeholder="${esc(autoComment(s.id)?'Laissé vide, l\'analyse automatique est affichée :\n'+autoComment(s.id):'Commentaire affiché sur cette diapositive…')}">${esc(D.comments[s.id]||'')}</textarea>`:''}</div>`; }).join('');
   document.querySelectorAll('[data-cm]').forEach(el=>{el.oninput=()=>{D.comments[el.dataset.cm]=el.value; save();}; el.onchange=()=>renderPreview();});
+  document.querySelectorAll('[data-tcm]').forEach(el=>{ const t=D.tiles.find(x=>x.id===el.dataset.tcm); el.oninput=()=>{ if(t){ t.comment=el.value.slice(0,5000); save(); } }; el.onchange=()=>renderPreview(); });
 }
+/* Diapositive d'une tuile de ratios libres */
+function tileSlide(t,cN,c1,c2){
+  const R=[['N',cN],['N1',c1],['N2',c2]].filter(x=>x[1]).map(([s,c])=>({s,v:tileCalc(t,c).v})), r0=R[0], r1=R[1], r2=R[2];
+  const hasC=!!t.comment.trim(), ty=tileChartType(t), chH=ty==='none'?0:hasC?330:530;
+  const card=(x,cls,top,hh,big)=>`<div class="scard ${cls}" style="position:absolute;left:0;top:${top}px;width:370px;height:${hh}px;padding:14px 20px"><span class="yr-tag ${cls==='blue'?'':cls==='pale'?'yr-n1':'yr-n2'}" style="${cls==='blue'?'background:#fff;color:var(--blue)':''}">${esc(yearLbl(x.s))}</span><div class="bigv${cls==='blue'?'':' lt'}" style="font-size:${big}px;${cls==='blue'?'color:#fff':''}">${esc(tileFmt(t.fmt,x.v))}</div>${x===r0&&r1?`<div style="font-weight:600;color:#fff;font-size:15px">Var. ${esc(yearLbl('N1'))} → ${esc(yearLbl('N'))} : ${esc(tileVar(t.fmt,r0.v,r1.v)||'–')}</div>`:''}</div>`;
+  let b=`<div style="position:absolute;left:0;top:-6px;width:370px;max-height:50px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;font-size:12px;line-height:1.35;color:var(--mut)">${esc(tileFormula(t))}</div>`;
+  if(r0) b+=card(r0,'blue',60,r1?168:250,44); if(r1) b+=card(r1,'pale',240,130,32); if(r2) b+=card(r2,'pale',382,110,26);
+  const right=chH?370+20:0, wR=1212-right;
+  if(chH) b+=`<div class="scard" style="position:absolute;left:${right}px;top:0;width:${wR}px;height:${chH}px;padding:10px 14px;overflow:hidden"><div style="height:${chH-22}px">${tileChart(t,{w:wR-30,h:chH-24,slide:true})}</div></div>`;
+  if(hasC) b+=`<div class="cmt" style="position:absolute;left:${right}px;top:${chH?chH+14:0}px;width:${wR}px;height:${chH?530-chH-14:530}px"><span class="h">Commentaire</span>${esc(t.comment)}</div>`;
+  return frame(t.title||'Ratio',b); }
 function genPdf(){
   if(!exOf('N')){ alert("Chargez au moins le FEC de l'exercice N."); return; }
   $('#printRoot').innerHTML=buildSlides().map(s=>s.h).join('');
@@ -1141,7 +1444,7 @@ function genPdf(){
 /* ======================= MULTI-DOSSIER ======================= */
 function dosLabel(x){return x.name&&x.name.trim()?x.name:'(sans dénomination)';}
 function renderDosSel(){ const sel=$('#dosSel'); if(!sel) return; const L=[...IDX.list].sort((a,b)=>dosLabel(a).localeCompare(dosLabel(b),'fr'));
-  sel.innerHTML=L.map(x=>`<option value="${x.id}">${esc(dosLabel(x))}</option>`).join(''); sel.value=IDX.cur; }
+  sel.innerHTML=L.map(x=>`<option value="${esc(x.id)}">${esc(dosLabel(x))}</option>`).join(''); sel.value=IDX.cur; }
 function switchDos(id){ save(); IDX.cur=id; saveIdx(); D=loadDos(id); invalidate(); openRub.clear(); openBil.clear(); mapSel.clear();
   $('#fecMsg').innerHTML=''; $('#mapSearch').value=''; renderCo(); renderDosSel(); reassignSlots(); refreshAll(); }
 function addDos(){ const n=prompt('Dénomination sociale du nouveau dossier :',''); if(n==null) return; const name=n.trim(); if(!name){alert('La dénomination est obligatoire.');return;}
@@ -1162,7 +1465,7 @@ let curTab='societe';
 function refreshAll(light){
   hdr(); renderFecList(); if(!light) renderDir();
   buildCatOptions();
-  const map={mapping:renderMapping,cr:renderCR,bilan:renderBilan,graph:renderGraph,restit:()=>{renderSlideChk();renderPreview();},param:renderParam,fec:renderDir,style:renderStyle};
+  const map={mapping:renderMapping,cr:renderCR,bilan:renderBilan,ratios:renderRatios,graph:renderGraph,restit:()=>{ if(restSub==='prev') renderPreview(); else renderSlideChk(); },param:renderParam,fec:renderDir,style:renderStyle};
   (map[curTab]||(()=>{}))();
 }
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b)); document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.id==='t-'+b.dataset.t)); curTab=b.dataset.t; refreshAll(true);});
@@ -1178,19 +1481,19 @@ $('#bilAllAcc').onchange=renderBilan; $('#bilHideZero').onchange=renderBilan;
 $('#crAllAcc').onchange=renderCR; $('#crHideZero').onchange=renderCR;
 $('#btnParExp').onclick=exportPlan; $('#btnParImp').onclick=()=>$('#fileParJson').click();
 $('#fileParJson').onchange=e=>{const f=e.target.files[0]; e.target.value=''; if(f) importPlan(f);};
-$('#btnParDef').onclick=()=>{ if(!confirm(`Rétablir le paramétrage d'origine (rubriques 1 à 45, postes du bilan et règles d'imputation) pour le dossier « ${dosLabel({name:D.company.name})} » ?\nLes imputations forcées visant une rubrique ajoutée seront supprimées.`)) return; D.plan=defaultPlan(); PL=null; for(const n in D.overrides) if(!validCat(D.overrides[n])) delete D.overrides[n]; planChanged(); $('#parMsg').innerHTML='<div class="ok">Paramétrage d\'origine rétabli.</div>'; };
+$('#btnParDef').onclick=()=>{ if(!confirm(`Rétablir le paramétrage d'origine (rubriques 1 à 45, postes du bilan et règles d'imputation) pour le dossier « ${dosLabel({name:D.company.name})} » ?\nLes imputations forcées visant une rubrique ajoutée seront supprimées.`)) return; D.plan=defaultPlan(); PL=null; CATC.clear(); for(const n in D.overrides) if(!validCat(D.overrides[n])) delete D.overrides[n]; planChanged(); $('#parMsg').innerHTML='<div class="ok">Paramétrage d\'origine rétabli.</div>'; };
 $('#parTest').oninput=testRule;
 $('#dosSel').onchange=e=>switchDos(e.target.value); $('#btnDosAdd').onclick=addDos; $('#btnDosDel').onclick=delDos;
-$('#btnReset').onclick=()=>{ if(!confirm(`Remise à zéro du dossier « ${dosLabel({name:D.company.name})} » : suppression des FEC, du mapping forcé, des informations société, du logo et des commentaires ?\n(La dénomination, le paramétrage du plan, les couleurs du bilan et les autres dossiers sont conservés.)`)) return; const nm=D.company.name, plan=D.plan, bcol=D.bcol; D=blankData(); D.company.name=nm; D.plan=plan; D.bcol=bcol; mapSel.clear(); openRub.clear(); openBil.clear(); save(); invalidate(); renderCo(); $('#fecMsg').innerHTML=''; refreshAll();};
+$('#btnReset').onclick=()=>{ if(!confirm(`Remise à zéro du dossier « ${dosLabel({name:D.company.name})} » : suppression des FEC, du mapping forcé, des informations société, du logo et des commentaires ?\n(La dénomination, le paramétrage du plan, les couleurs du bilan, les tuiles de ratios libres – sans leurs commentaires – et les autres dossiers sont conservés.)`)) return; const nm=D.company.name, plan=D.plan, bcol=D.bcol, tiles=D.tiles; D=blankData(); D.company.name=nm; D.plan=plan; D.bcol=bcol; D.tiles=tiles; tiles.forEach(t=>t.comment=''); mapSel.clear(); openRub.clear(); openBil.clear(); save(); invalidate(); renderCo(); $('#fecMsg').innerHTML=''; refreshAll();};
 $('#btnLogo').onclick=()=>$('#fileLogo').click(); $('#fileLogo').onchange=e=>{loadClientLogo(e.target.files[0]); e.target.value='';};
 $('#btnLogoDel').onclick=()=>{D.company.logo=''; save(); hdr(); refreshAll(true);};
-$('#btnPdf').onclick=genPdf; $('#btnPdf2').onclick=genPdf; $('#btnPdfCR').onclick=genPdfCR;
+$('#btnPdf').onclick=genPdf; $('#btnPdf2').onclick=genPdf; slideListEvents(); document.querySelectorAll('#restSub [data-rs]').forEach(b=>b.onclick=()=>showRestSub(b.dataset.rs)); $('#btnPdfCR').onclick=genPdfCR;
 $('#btnBcolDef').onclick=()=>{ if(!confirm('Supprimer les couleurs personnalisées du bilan de ce dossier ? Les sections suivront à nouveau la palette de l\'onglet Style.')) return; D.bcol={}; save(); renderBilan(); };
 $('#btnExport').onclick=()=>{const b=new Blob([JSON.stringify({type:'bi-autdos',data:D},null,0)],{type:'application/json'}); const a=document.createElement('a'); a.href=URL.createObjectURL(b); const nm=safeName(D.company.name,'SansNom'); const yN=exOf('N')?exOf('N').end.slice(0,4):'SansExercice'; a.download=`BI_AutresDossiers_${nm}_${yN}.json`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);};
 $('#btnImportJson').onclick=()=>$('#fileJson').click();
 $('#fileJson').onchange=async e=>{const f=e.target.files[0]; e.target.value=''; if(!f) return; try{const j=JSON.parse(await f.text()); if(!j||typeof j.type!=='string'||!/^[a-z0-9]+-autdos$/i.test(j.type)||!j.data||typeof j.data!=='object') throw new Error('format inconnu'); if(!confirm(`Remplacer le contenu du dossier courant « ${dosLabel({name:D.company.name})} » par « ${(j.data&&j.data.company&&j.data.company.name)||'dossier importé'} » ?\n(Pour l'importer à part, créez d'abord un nouveau dossier avec « + Ajouter ».)`)) return; D=normalize(j.data); save(); renderDosSel(); invalidate(); renderCo(); refreshAll();}catch(err){alert('Import impossible : '+err.message);}};
 window.addEventListener('afterprint',()=>{document.body.classList.remove('printing'); const st=document.getElementById('pgCR'); if(st) st.remove();});
-applyStyle(); cabHdr();
+applyStyle(); cabHdr(); ratiosEvents();
 $('#btnStDef').onclick=()=>{ if(!confirm('Rétablir la palette neutre des sorties PDF ?\n(La dénomination, le logo et la table des ratios sont conservés.)')) return; ST=Object.assign({},ST_DEF); $('#stBase').value=ST_DEF.s_pri; stChanged(); };
 $('#btnStDerive').onclick=()=>{ const b=$('#stBase').value.toLowerCase(); if(!confirm('Décliner toute la palette à partir de '+b.toUpperCase()+' ? Les couleurs déclinables seront remplacées.')) return;
   ST_F.forEach(f=>{ if(f[5]) ST[f[0]]=recolor(f[4],ST_DEF.s_pri,b); }); stChanged(); };

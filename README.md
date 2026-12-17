@@ -1,6 +1,6 @@
 # Analyse financière – Autres dossiers (PWA)
 
-Application web progressive (PWA) d'analyse financière à partir des FEC : mapping des comptes, compte de résultat analytique comparé, bilan synthétique, graphiques, PDF du compte de résultat et restitution PDF en diaporama.
+Application web progressive (PWA) d'analyse financière à partir des FEC : mapping des comptes, compte de résultat analytique comparé (structure de restitution paramétrable), bilan synthétique, ratios libres, graphiques, PDF du compte de résultat et restitution PDF en diaporama (composition réordonnable).
 
 L'application fonctionne entièrement dans le navigateur. Une fois chargée, elle reste utilisable hors ligne et peut être installée comme une application (bouton « Installer » du navigateur).
 
@@ -8,7 +8,7 @@ L'application fonctionne entièrement dans le navigateur. Une fois chargée, ell
 
 | Type | Contenu | Où elles se trouvent |
 |---|---|---|
-| **Données clients** | FEC chargés (balance agrégée), onglets 1 à 4 (société, import FEC, mapping, commentaires), couleurs « Bilan comparé », paramétrage du plan du dossier | Navigateur de l'utilisateur uniquement (`localStorage`) et fichiers d'export de dossier (`BI_AutresDossiers_….json`). **Jamais sur GitHub.** |
+| **Données clients** | FEC chargés (balance agrégée), onglets 1 à 4 (société, import FEC, mapping, commentaires), couleurs « Bilan comparé », paramétrage du plan du dossier (dont la structure de restitution), tuiles « Ratios libres », composition du diaporama | Navigateur de l'utilisateur uniquement (`localStorage`) et fichiers d'export de dossier (`BI_AutresDossiers_….json`). **Jamais sur GitHub.** |
 | **Données cabinet** | Dénomination, logo, palette de l'onglet Style (et table des ratios sectoriels éventuellement reprise de l'outil agences) | Navigateur de l'utilisateur uniquement et fichier `BI_Param_Style_(dénomination).json`. **Jamais sur GitHub.** |
 | **Données publiques** | Le code de l'application, sans aucune identification de cabinet (palette neutre, ni logo ni dénomination) | Ce dépôt |
 
@@ -25,6 +25,13 @@ manifest.webmanifest    manifeste PWA
 icons/                  icônes génériques
 .nojekyll               publication telle quelle sur GitHub Pages
 ```
+
+## Fonctions principales
+
+- **Imputation automatique des comptes** : chaque compte est imputé selon la règle dont le préfixe est le plus long (ex. 6135 l'emporte sur 613 et 61) ; une imputation forcée dans l'onglet Mapping reste prioritaire ; les comptes hors classes 1 à 7 sont exclus.
+- **Structure de la restitution** (⚙ Paramétrage) : rubriques, cumuls signés (sous-total ou résultat), titres, espaces et ligne « charges d'exploitation fixes », réordonnables par glisser-déposer. Sans personnalisation, la présentation par défaut est inchangée ; un contrôle signale un résultat qui ne vaut plus produits − charges.
+- **Ratios libres** : tuiles composées d'un titre, d'opérations enchaînées (rubriques, cumuls, sommes, indicateurs, constantes), d'un graphique automatique et d'un commentaire ; conservées avec le dossier.
+- **Restitution / PDF** : sous-onglets Composition (sélection et ordre des diapositives, tuiles comprises, retour à la présentation par défaut) et Prévisualisation (commentaires éditables).
 
 ## Publication sur GitHub Pages
 

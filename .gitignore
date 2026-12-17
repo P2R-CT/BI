@@ -1,0 +1,11 @@
+# Données clients et cabinet : jamais dans le dépôt
+*.json
+*.fec
+*.FEC
+*.txt
+!LISEZMOI*.txt
+*.csv
+*.tsv
+*.pdf
+.DS_Store
+Thumbs.db
