@@ -2,7 +2,7 @@
 /* ======================= RÉFÉRENTIELS ======================= */
 const CATS=[ // [code, libellé, sens] – ordre d'origine ; l'ordre de présentation est paramétrable par dossier (D.plan.cats)
  ['CA',"Chiffre d'affaires",'p'],['AP',"Autres produits d'exploitation",'p'],['CESS_P',"Produits de cession d'immobilisations",'p'],['FIN_P','Produits financiers','p'],['EXC_P','Produits exceptionnels','p'],
- ['EXT','Charges de fonctionnement (achats et charges externes)','c'],['IMP','Impôts et taxes','c'],['PERS','Charges de personnel','c'],['GEST','Redevances et autres charges de gestion','c'],['DOT','Dotations aux amortissements et provisions','c'],
+ ['ACH','Achats (marchandises, matières, variation de stocks)','c'],['EXT','Charges de fonctionnement (achats et charges externes)','c'],['IMP','Impôts et taxes','c'],['PERS','Charges de personnel','c'],['GEST','Redevances et autres charges de gestion','c'],['DOT','Dotations aux amortissements et provisions','c'],
  ['CESS_C','Valeur nette comptable des immobilisations cédées','c'],['FIN_C','Charges financières','c'],['EXC_C','Charges exceptionnelles','c'],['IS',"Impôt sur les sociétés et crédits d'impôt",'c']];
 const CAT_LBL=Object.fromEntries(CATS.map(c=>[c[0],c[1]])), CAT_CH=Object.fromEntries(CATS.map(c=>[c[0],c[2]==='c']));
 const RUB_DEF = {1:"CA 1",2:"CA 2",3:"CA 3",4:"CA 4",5:"CA 5",6:"CA 6",
@@ -25,7 +25,7 @@ const RULES_DEF = [
 /* Ordre des catégories : produits puis charges (chacun réordonnable), « Impôt sur les sociétés » toujours en dernier */
 const CAT_FIX='IS';
 function normCats(a){ const seen=new Set(), o=[]; (Array.isArray(a)?a:[]).forEach(k=>{k=String(k); if(CAT_LBL[k]&&!seen.has(k)){seen.add(k);o.push(k);}});
-  CATS.forEach(([k])=>{ if(!seen.has(k)) o.push(k); });
+  CATS.forEach(([k],i)=>{ if(seen.has(k)) return; seen.add(k); let j=i-1; while(j>=0&&!o.includes(CATS[j][0])) j--; o.splice(j<0?0:o.indexOf(CATS[j][0])+1,0,k); }); // catégorie absente d'un dossier existant : à sa place d'origine
   return [...o.filter(k=>!CAT_CH[k]), ...o.filter(k=>CAT_CH[k]&&k!==CAT_FIX), CAT_FIX]; }
 /* Structure de restitution du compte de résultat (layout) : null = présentation par défaut (déduite de l'ordre des catégories et des rubriques).
    Éléments : rub (rubrique), cum (cumul signé de rubriques et/ou d'autres cumuls, en valeur « naturelle » : produits et charges positifs),
@@ -50,11 +50,15 @@ function defaultLayout(byCat,cats){
   L.push(cum('d_rnet','Résultat net',all([CAT_FIX]),'res',-1,[['k:d_rai',1]]));
   return L; }
 /* Insère une rubrique absente d'une structure personnalisée : après la dernière rubrique de la même catégorie, sinon avant le premier résultat */
-function layInsertRub(layout,rubList,c){ const cat=(rubList.find(r=>r.c===c)||{}).cat; let at=-1;
-  layout.forEach((x,i)=>{ if(x.t==='rub'){ const r=rubList.find(y=>y.c===x.c); if(r&&r.cat===cat) at=i; } });
+function layInsertRub(layout,rubList,c,cats){ const cat=(rubList.find(r=>r.c===c)||{}).cat; let at=-1;
+  const catAt=k=>{ let a=-1; layout.forEach((x,i)=>{ if(x.t==='rub'){ const r=rubList.find(y=>y.c===x.c); if(r&&r.c!==c&&r.cat===k) a=i; } }); return a; };
+  at=catAt(cat);
+  if(at<0&&cats){ const o=cats.filter(k=>CAT_CH[k]===CAT_CH[cat]), i=o.indexOf(cat); // catégorie vide : après la catégorie précédente de même nature, sinon avant la suivante
+    for(let j=i-1;j>=0&&at<0;j--) at=catAt(o[j]);
+    if(at<0) for(let j=i+1;j<o.length&&at<0;j++){ const f=layout.findIndex(x=>x.t==='rub'&&(rubList.find(y=>y.c===x.c)||{}).cat===o[j]); if(f>=0) at=f-1; } }
   if(at<0){ at=layout.findIndex(x=>x.t==='cum'&&x.st==='res')-1; if(at<-1) at=layout.length-1; }
   layout.splice(at+1,0,{id:lid(),t:'rub',c}); }
-function normLayout(a,rub){
+function normLayout(a,rub,cats){
   if(!Array.isArray(a)) return null; const rs=new Set(rub.map(r=>r.c)), ids=new Set(), seenR=new Set(), L=[];
   a.slice(0,600).forEach(x=>{ if(!x||typeof x!=='object'||!LAY_T.includes(x.t)) return;
     let id=String(x.id??''); if(!/^[A-Za-z0-9_\-]{1,40}$/.test(id)||ids.has(id)) id=lid(); ids.add(id);
@@ -64,7 +68,7 @@ function normLayout(a,rub){
     else if(x.t==='ttl') L.push({id,t:'ttl',l:lbl(x.l)});
     else if(x.t==='blank') L.push({id,t:'blank',sz:+x.sz===0.5?0.5:1});
     else if(!L.some(y=>y.t==='fix')) L.push({id,t:'fix'}); });
-  rub.forEach(r=>{ if(!seenR.has(r.c)) layInsertRub(L,rub,r.c); }); // toute rubrique figure dans la structure
+  rub.forEach(r=>{ if(!seenR.has(r.c)) layInsertRub(L,rub,r.c,cats); }); // toute rubrique figure dans la structure
   const cum=new Set(L.filter(x=>x.t==='cum').map(x=>x.id));
   L.forEach(x=>{ if(x.t!=='cum') return; const s=new Set(); x.comp=x.comp.filter(([k])=>{ if(s.has(k)) return false; s.add(k); return k.startsWith('r:')?rs.has(k.slice(2)):(k.startsWith('k:')&&cum.has(k.slice(2))&&k.slice(2)!==x.id); }); });
   return L; }
@@ -78,7 +82,7 @@ function normalizePlan(p){
   p.bil.forEach(b=>{ if(!b) return; const c=String(b.c??'').trim(); if(!c||/^\d+$/.test(c)||c in SPECIAL||bs.has(c)) return; bs.add(c); bil.push({c,l:String(b.l??'').trim().replace(/^Bilan – /,'')||c,t:BTYPES[b.t]?b.t:'DIV'}); });
   const ps=new Set(), rules=[];
   p.rules.forEach(x=>{ if(!Array.isArray(x)) return; const px=String(x[0]??'').trim(), c=String(x[1]??'').trim(); if(!/^\d+$/.test(px)||!c||NOMAP.has(c)||ps.has(px)) return; ps.add(px); rules.push([px,c]); });
-  return {cats:normCats(p.cats),rub,bil,rules,layout:normLayout(p.layout,rub)};
+  return {cats:normCats(p.cats),rub,bil,rules,layout:normLayout(p.layout,rub,normCats(p.cats))};
 }
 /* Index du paramétrage du dossier courant (recalculé après chaque modification) */
 let PL=null;
@@ -271,11 +275,11 @@ function compute(slot){
   const ca=k.CA; // CA net : rubriques de la catégorie « Chiffre d'affaires »
   const r={ca};
   r.pers=-k.PERS; r.dir=-(g('33')+g('34')+g('35')); r.comm=-g('19');
-  r.achats=-(k.EXT-(P.rub['19']&&P.rub['19'].cat==='EXT'?g('19'):0)); r.impots=-k.IMP; r.is=-k.IS; r.dot=-k.DOT; r.redev=-g('36');
-  r.rex=ca+k.AP+k.EXT+k.IMP+k.PERS+k.GEST+k.DOT; r.rnet=CATS.reduce((t,[c])=>t+k[c],0); r.caf=r.rnet-(k.CESS_P+k.CESS_C)-k.DOT;
-  const sig={ca, autresProd:k.AP, fonct:-k.EXT, impots:r.impots, pers:r.pers, gestion:-k.GEST, dot:r.dot, rex:r.rex,
+  r.achats=-(k.ACH+k.EXT-(P.rub['19']&&P.rub['19'].cat==='EXT'?g('19'):0)); r.impots=-k.IMP; r.is=-k.IS; r.dot=-k.DOT; r.redev=-g('36');
+  r.rex=ca+k.AP+k.ACH+k.EXT+k.IMP+k.PERS+k.GEST+k.DOT; r.rnet=CATS.reduce((t,[c])=>t+k[c],0); r.caf=r.rnet-(k.CESS_P+k.CESS_C)-k.DOT;
+  const sig={ca, autresProd:k.AP, ach:-k.ACH, fonct:-k.EXT, impots:r.impots, pers:r.pers, gestion:-k.GEST, dot:r.dot, rex:r.rex,
     rfin:k.FIN_P+k.FIN_C, rexc:k.CESS_P+k.EXC_P+k.CESS_C+k.EXC_C, is:r.is, rnet:r.rnet};
-  sig.rcour=sig.rex+sig.rfin; sig.chExpl=sig.fonct+sig.impots+sig.pers+sig.gestion+sig.dot;
+  sig.rcour=sig.rex+sig.rfin; sig.chExpl=sig.ach+sig.fonct+sig.impots+sig.pers+sig.gestion+sig.dot;
   // Bilan (classement compte par compte selon le traitement du poste, détail conservé pour l'onglet Bilan comparé)
   const B={immo:0,stock:0,clients:0,autresCre:0,treso:0,glA:0,seqA:0,cp:0,prov:0,emp:0,cca:0,four:0,autresDet:0,glP:0,seqP:0,tresoNette:0,empOnly:0}; const Bd={};
   const add=(key,o,val)=>{B[key]+=val; (Bd[key]||(Bd[key]=[])).push({num:o.num,l:o.l,v:val});};
@@ -301,9 +305,10 @@ function compute(slot){
   cache.set(slot,res); return res;
 }
 /* Charges variables / fixes et point mort (coches « charge variable » du compte de résultat) */
-const pmCodes=()=>{const P=pl(); return ['EXT','IMP','PERS','GEST','DOT','FIN_C'].flatMap(c=>P.byCat[c]||[]);}; // charges courantes
-const varCodes=()=>pl().byCat.EXT||[]; // coche « charge variable » : charges de fonctionnement
-function isVar(code){const o=D.options.varCh||{}; const r=pl().rub[code]; return !!(r&&r.cat==='EXT'&&o[code]);}
+const pmCodes=()=>{const P=pl(); return ['ACH','EXT','IMP','PERS','GEST','DOT','FIN_C'].flatMap(c=>P.byCat[c]||[]);}; // charges courantes
+const varCodes=()=>pl().byCat.EXT||[]; // charges de fonctionnement (ligne « charges fixes », diapositive « Charges externes »)
+const vcCodes=()=>[...(pl().byCat.ACH||[]),...varCodes()]; // coche « charge variable » (point mort) : achats et charges de fonctionnement
+function isVar(code){const o=D.options.varCh||{}; const r=pl().rub[code]; return !!(r&&(r.cat==='EXT'||r.cat==='ACH')&&o[code]);}
 function pmOf(c){ if(!c) return null; let cv=0,cf=0; pmCodes().forEach(k=>{const x=-(c.v[k]||0); if(isVar(k)) cv+=x; else cf+=x;});
   const ca=c.r.ca, ap=c.k.AP+c.k.FIN_P; const mcv=ca-cv, t=div(mcv,ca), cfn=cf-ap;
   let pm=null; if(t!=null&&t>0) pm=Math.max(0,cfn/t);
@@ -527,7 +532,7 @@ const openRub=new Set();
 function renderCR(){
   const exs=['N','N1','N2'].filter(s=>exOf(s)); if(!exs.length){$('#crTable').innerHTML='<tr><td class="l muted">Chargez au moins un FEC.</td></tr>';$('#sigTable').innerHTML='';$('#crCtl').innerHTML='';return;}
   const C=Object.fromEntries(exs.map(s=>[s,compute(s)])); const hideZero=$('#crHideZero').checked, allAcc=$('#crAllAcc').checked;
-  const hasN1=C.N&&C.N1, hasN2=C.N1&&C.N2; const VC_OK=new Set(varCodes());
+  const hasN1=C.N&&C.N1, hasN2=C.N1&&C.N2; const VC_OK=new Set(vcCodes());
   const nc=2+exs.length*2+(hasN1?2:0)+(hasN2?2:0);
   let h=`<tr><th class="vc" title="Charge variable (calcul du point mort – onglet Bilan comparé)">Ch.<br>var.</th><th class="rl">Rubrique</th>${exs.map(s=>`<th>${SLOTLBL[s]} (${esc(yearLbl(s))})</th><th>% CA</th>`).join('')}${hasN1?'<th>Var. N/N-1</th><th>%</th>':''}${hasN2?'<th>Var. N-1/N-2</th><th>%</th>':''}</tr>`;
   const val=(s,row)=>crVal(C[s],row);
@@ -558,7 +563,7 @@ function renderCR(){
     +(lc&&lc.tg&&lc.miss.length?`<div class="warn">Structure personnalisée : la ligne « ${esc(lc.tg.l)} » ne correspond pas à produits − charges (${lc.miss.length} rubrique(s) concernée(s)) – voir l'onglet ⚙ Paramétrage, « Structure de la restitution ».</div>`:'');
   // SIG
   const SIG=sigRows(); let g=`<table class="t"><tr><th>Solde</th>${exs.map(s=>`<th>${SLOTLBL[s]}</th><th>% CA</th>`).join('')}${hasN1?'<th>Var. N/N-1</th><th>%</th>':''}</tr>`;
-  SIG.forEach(([k,l,ch,cls])=>{g+=`<tr class="${cls||''}"><td>${l}</td>${exs.map(s=>`<td>${eur(C[s].sig[k])}</td><td class="muted">${pct(div(C[s].sig[k],C[s].r.ca))}</td>`).join('')}${hasN1?varCells(C.N.sig[k],C.N1.sig[k],ch):''}</tr>`;});
+  SIG.forEach(([k,l,ch,cls])=>{ if(k==='ach'&&exs.every(s=>Math.abs(C[s].sig.ach)<0.5)) return; g+=`<tr class="${cls||''}"><td>${l}</td>${exs.map(s=>`<td>${eur(C[s].sig[k])}</td><td class="muted">${pct(div(C[s].sig[k],C[s].r.ca))}</td>`).join('')}${hasN1?varCells(C.N.sig[k],C.N1.sig[k],ch):''}</tr>`;});
   $('#sigTable').innerHTML=g+'</table>';
 }
 /* ---- PDF du compte de résultat (A4 portrait, rubriques non dépliées) ---- */
@@ -608,7 +613,7 @@ function genPdfCR(){
   setTimeout(()=>{window.print(); setTimeout(()=>{endPrintCR(); document.title=t;},300);},150);
 }
 function endPrintCR(){ const st=document.getElementById('pgCR'); if(st) st.remove(); document.body.classList.remove('printing'); }
-function sigRows(){return [['ca',"Chiffre d'affaires",0,'res'],['autresProd',"Autres produits d'exploitation",0],['fonct','Charges de fonctionnement',1],['impots','Impôts et taxes',1],['pers','Charges de personnel',1],['gestion','Redevances et autres charges de gestion',1],['dot','Dotations aux amortissements et provisions',1],['rex',"Résultat d'exploitation",0,'res'],['rfin','Résultat financier',0],['rcour','Résultat courant',0,'tot'],['rexc','Résultat exceptionnel (y.c. cessions)',0],['is','Impôt sur les sociétés',1],['rnet',"Résultat de l'exercice",0,'res']];}
+function sigRows(){return [['ca',"Chiffre d'affaires",0,'res'],['autresProd',"Autres produits d'exploitation",0],['ach','Achats (marchandises, matières, variation de stocks)',1],['fonct','Charges de fonctionnement',1],['impots','Impôts et taxes',1],['pers','Charges de personnel',1],['gestion','Redevances et autres charges de gestion',1],['dot','Dotations aux amortissements et provisions',1],['rex',"Résultat d'exploitation",0,'res'],['rfin','Résultat financier',0],['rcour','Résultat courant',0,'tot'],['rexc','Résultat exceptionnel (y.c. cessions)',0],['is','Impôt sur les sociétés',1],['rnet',"Résultat de l'exercice",0,'res']];}
 
 /* ======================= UI : BILAN ======================= */
 const BIL_ROWS=[['A','ACTIF'],['immo','Immobilisations nettes'],['stock','Stocks'],['clients','Créances clients'],['autresCre','Autres créances'],['treso','Trésorerie active'],['glA','Gestion locative (actif)'],['seqA','Fonds séquestres (actif)'],['actif','TOTAL ACTIF','tot'],
@@ -773,6 +778,8 @@ const TILE_PRESETS={
   fonct:{l:'Charges de fonctionnement : poids et composantes',t:{title:'Charges de fonctionnement en % du chiffre d\'affaires',terms:[{t:'sum',refs:['r:12','r:13','r:14','r:15','r:16','r:17']},{op:'/',t:'i',ref:'sig:ca'}],fmt:'pct',chart:'weights'}},
   pers:{l:'Charges de personnel en % du CA',t:{title:'Charges de personnel en % du chiffre d\'affaires',terms:[{t:'i',ref:'sig:pers'},{op:'/',t:'i',ref:'sig:ca'}],fmt:'pct',chart:'years'}},
   dso:{l:'Délai de règlement clients (jours)',t:{title:'Délai moyen de règlement clients',terms:[{t:'i',ref:'B:clients'},{op:'/',t:'i',ref:'sig:ca'},{op:'*',t:'i',ref:'e:len'}],fmt:'days',chart:'years'}},
+  marge:{l:'Marge commerciale : total CA − achats',t:{title:'Marge commerciale',terms:[{t:'k',ref:'d_ca'},{op:'-',t:'i',ref:'sig:ach'}],fmt:'eur',chart:'comp'}},
+  tmarge:{l:'Taux de marge commerciale : (total CA − achats) ÷ total CA',t:{title:'Taux de marge commerciale',terms:[{t:'k',ref:'d_ca'},{op:'-',t:'i',ref:'sig:ach'},{op:'/',t:'k',ref:'d_ca'}],fmt:'pct',chart:'years'}},
   endet:{l:'Endettement : emprunts / capitaux propres',t:{title:"Taux d'endettement",terms:[{t:'i',ref:'B:empOnly'},{op:'/',t:'i',ref:'B:cp'}],fmt:'pct',chart:'comp'}}};
 function normTerm(x,i){ if(!x||typeof x!=='object'||!TTYPES[x.t]) return null; const o={t:x.t}; if(i) o.op=TOPS[x.op]?x.op:'+';
   if(x.t==='c'){ const v=+x.v; o.v=isFinite(v)?v:0; }
@@ -837,7 +844,7 @@ function ratiosEvents(){ const g=$('#tileGrid');
     else if(b.dataset.tdup){ if(T.length>=TILE_MAX) return alert(`${TILE_MAX} tuiles au plus par dossier.`); const c=JSON.parse(JSON.stringify(t)); c.id=newId(); c.title=(t.title||'Ratio')+' (copie)'; T.splice(i+1,0,c); save(); renderRatios(); }
     else if(b.dataset.tdelt){ if(!confirm(`Supprimer la tuile « ${t.title||'sans titre'} » ?`)) return; T.splice(i,1); delete D.options.slides['tile:'+t.id]; save(); renderRatios(); } });
   $('#tileAdd').onclick=()=>{ if(D.tiles.length>=TILE_MAX) return alert(`${TILE_MAX} tuiles au plus par dossier.`); const p=TILE_PRESETS[$('#tileModel').value]||TILE_PRESETS.blank, t=normTiles([JSON.parse(JSON.stringify(p.t))])[0];
-    t.terms.forEach(x=>{ if(x.t==='sum') x.refs=x.refs.filter(r=>refVal({v:{}},r)!=null); }); D.tiles.push(t); save(); renderRatios();
+    t.terms.forEach((x,i)=>{ if(x.t==='sum') x.refs=x.refs.filter(r=>refVal({v:{}},r)!=null); if(x.t==='k'&&!pl().lay[x.ref]) t.terms[i]=Object.assign(i?{op:x.op}:{},{t:'i',ref:'sig:ca'}); }); D.tiles.push(t); save(); renderRatios(); // cumul absent de la structure : remplacé par le chiffre d'affaires
     setTimeout(()=>{ const el=document.querySelector(`#tileGrid [data-tile="${CSS.escape(t.id)}"]`); if(el){ el.scrollIntoView({block:'start',behavior:'smooth'}); const ti=el.querySelector('input.ttl'); if(ti&&!t.title) ti.focus(); } },50); };
   $('#tileModel').innerHTML=Object.entries(TILE_PRESETS).map(([k,v])=>`<option value="${k}">${esc(v.l)}</option>`).join(''); }
 
@@ -974,8 +981,10 @@ function layCustom(){ if(!D.plan.layout) D.plan.layout=JSON.parse(JSON.stringify
 function layPlaceRub(c){ const L=D.plan.layout; if(!L) return;
   const i=L.findIndex(x=>x.t==='rub'&&x.c===c); if(i>=0) L.splice(i,1);
   L.forEach(x=>{ if(x.t==='cum') x.comp=x.comp.filter(([k])=>k!=='r:'+c); });
-  layInsertRub(L,D.plan.rub,c);
-  const r=D.plan.rub.find(y=>y.c===c); if(!r) return; const peers=D.plan.rub.filter(y=>y.cat===r.cat&&y.c!==c).map(y=>'r:'+y.c); if(!peers.length) return;
+  layInsertRub(L,D.plan.rub,c,D.plan.cats);
+  const r=D.plan.rub.find(y=>y.c===c); if(!r) return; let peers=D.plan.rub.filter(y=>y.cat===r.cat&&y.c!==c).map(y=>'r:'+y.c);
+  // catégorie vide : cumuls qui comprennent toutes les rubriques de même nature (ex. « Résultat avant impôt » pour une charge)
+  if(!peers.length) peers=D.plan.rub.filter(y=>y.c!==c&&CAT_CH[y.cat]===CAT_CH[r.cat]&&(y.cat===CAT_FIX)===(r.cat===CAT_FIX)).map(y=>'r:'+y.c); if(!peers.length) return;
   L.forEach(x=>{ if(x.t!=='cum') return; const m=new Map(x.comp), sg=m.get(peers[0]); if(sg==null||!peers.every(p=>m.get(p)===sg)) return;
     let at=-1; x.comp.forEach(([k],j)=>{ if(peers.includes(k)) at=j; }); x.comp.splice(at+1,0,['r:'+c,sg]); }); }
 /* Contrôle : la dernière ligne « Résultat » de la structure doit valoir produits − charges (toutes rubriques) */
@@ -1344,9 +1353,9 @@ function buildSlides(){
   B.camois=()=>{ const ex=['N','N1'].filter(s=>exOf(s)); const caCats=caCatsUsed(ex);
     out.push({id:'camois',h:frame("Chiffre d'affaires mensuel",`<div class="scard" style="position:absolute;left:0;top:0;right:0;height:${D.comments.camois?400:530}px">${svgStackedMonthly(monthLabels('N'),ex.map(s=>({n:yearLbl(s),cols:camCols(s,caCats.length),s:YS[s],data:monthlyByCat(s,caCats)})),caCats,{w:1180,h:D.comments.camois?355:485})}<div style="position:absolute;left:22px;right:22px;bottom:6px;font-size:10px;color:#838485">Rubriques de la catégorie « Chiffre d'affaires ».</div></div>${D.comments.camois?cmtBox('camois','position:absolute;left:0;top:415px;right:0;height:120px'):''}`)}); }
   B.treso=()=>{ const ex=['N','N1','N2'].filter(s=>exOf(s)); out.push({id:'treso',h:frame('Trésorerie quotidienne',`<div class="scard" style="position:absolute;left:0;top:0;right:0;height:${D.comments.treso?400:530}px;padding:10px 14px">${tresoHtml(ex,{N:YC.N,N1:YS.N1,N2:YC.N2},{w:1180,h:D.comments.treso?380:505,stats:false,dash:{N1:'8 5',N2:'2 4'}})}</div>${D.comments.treso?cmtBox('treso','position:absolute;left:0;top:415px;right:0;height:120px'):''}`)}); }
-  B.sig=()=>{ const rows=[['ca',"Chiffre d'affaires",'hl'],['autresProd',"Autres produits d'exploitation"],['fonct','Charges de fonctionnement'],['impots','Impôts et taxes'],['pers','Charges de personnel*'],['gestion','Redevances & autres charges de gestion'],['dot','Dotations aux amortissements et provisions'],['rex',"Résultat d'exploitation",'hl'],['rfin','Résultat financier'],['rcour','Résultat courant'],['rexc','Résultat exceptionnel'],['is','Impôt sur les sociétés'],['rnet',"Résultat de l'exercice",'hl']];
+  B.sig=()=>{ const rows=[['ca',"Chiffre d'affaires",'hl'],['autresProd',"Autres produits d'exploitation"],['ach','Achats (marchandises, matières, stocks)'],['fonct','Charges de fonctionnement'],['impots','Impôts et taxes'],['pers','Charges de personnel*'],['gestion','Redevances & autres charges de gestion'],['dot','Dotations aux amortissements et provisions'],['rex',"Résultat d'exploitation",'hl'],['rfin','Résultat financier'],['rcour','Résultat courant'],['rexc','Résultat exceptionnel'],['is','Impôt sur les sociétés'],['rnet',"Résultat de l'exercice",'hl']];
     let t=`<table class="stab"><tr><th></th><th><span style="background:var(--blue)">${yearLbl('N')}</span></th><th></th>${c1?`<th><span style="background:var(--s-tn1,#909192)">${yearLbl('N1')}</span></th><th></th>`:''}</tr>`; // étiquette de l'exercice au-dessus de la colonne montant
-    rows.forEach(([k,l,cls],i)=>{t+=`<tr class="${cls||(i%2?'':'z')}"><td>${l}</td><td class="b">${eur(cN.sig[k])}</td><td>${pct(div(cN.sig[k],caN),2)}</td>${c1?`<td class="n1">${eur(c1.sig[k])}</td><td class="n1">${pct(div(c1.sig[k],ca1),2)}</td>`:''}</tr>`;});
+    rows.filter(([k])=>k!=='ach'||Math.abs(cN.sig.ach)>=0.5||(c1&&Math.abs(c1.sig.ach)>=0.5)).forEach(([k,l,cls],i)=>{t+=`<tr class="${cls||(i%2?'':'z')}"><td>${l}</td><td class="b">${eur(cN.sig[k])}</td><td>${pct(div(cN.sig[k],caN),2)}</td>${c1?`<td class="n1">${eur(c1.sig[k])}</td><td class="n1">${pct(div(c1.sig[k],ca1),2)}</td>`:''}</tr>`;});
     out.push({id:'sig',h:frame("Ratios d'activité",t+`</table><div class="muted" style="margin-top:6px;font-size:11.5px">* y compris rémunération chargée du dirigeant et management fees.</div>`)}); }
   B.fonct=()=>{ out.push({id:'fonct',h:compareSlide('fonct','Charges de fonctionnement',cN.sig.fonct,c1?c1.sig.fonct:null,caN,ca1)}) };
   B.ext=()=>{ const codes=varCodes().filter(c=>Math.abs(cN.v[c]||0)>0.5||(c1&&Math.abs(c1.v[c]||0)>0.5));
