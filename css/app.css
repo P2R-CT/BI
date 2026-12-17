@@ -290,3 +290,4 @@ table.t.tres{margin:8px 0}
 .slist li.dropB{box-shadow:inset 0 3px 0 var(--blue)}.slist li.dropA{box-shadow:inset 0 -3px 0 var(--blue)}
 .slide .tws{height:100%;align-items:center}
 .slide .tw .twl{max-height:none;font-size:12.5px}
+.lay .rcode{display:inline-block;width:34px;color:var(--mut);font-size:12px}
