@@ -29,7 +29,7 @@ icons/                  icônes génériques
 ## Fonctions principales
 
 - **Imputation automatique des comptes** : chaque compte est imputé selon la règle dont le préfixe est le plus long (ex. 6135 l'emporte sur 613 et 61) ; une imputation forcée dans l'onglet Mapping reste prioritaire ; les comptes hors classes 1 à 7 sont exclus.
-- **Structure de la restitution** (⚙ Paramétrage) : rubriques, cumuls signés (sous-total ou résultat), titres, espaces et ligne « charges d'exploitation fixes », réordonnables par glisser-déposer. Sans personnalisation, la présentation par défaut est inchangée ; un contrôle signale un résultat qui ne vaut plus produits − charges.
+- **Rubriques et structure du compte de résultat** (⚙ Paramétrage, tableau unique) : rubriques (libellé, catégorie, création, suppression), cumuls signés (sous-total ou résultat), titres, espaces et ligne « charges d'exploitation fixes », réordonnables par glisser-déposer. Sans personnalisation, la présentation par défaut est inchangée ; un contrôle signale un résultat qui ne vaut plus produits − charges.
 - **Ratios libres** : tuiles composées d'un titre, d'opérations enchaînées (rubriques, cumuls, sommes, indicateurs, constantes), d'un graphique automatique et d'un commentaire ; conservées avec le dossier.
 - **Restitution / PDF** : sous-onglets Composition (sélection et ordre des diapositives, tuiles comprises, retour à la présentation par défaut) et Prévisualisation (commentaires éditables).
 

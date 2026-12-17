@@ -991,26 +991,38 @@ function renderLayout(){
   const box=$('#parLay'); if(!box) return; const P=pl(), custom=!!D.plan.layout, ctl=layControl();
   const mv=id=>`<span class="grip">⠿</span><button class="mini" data-lmv="${esc(id)}" data-d="-1" title="Monter">▲</button> <button class="mini" data-lmv="${esc(id)}" data-d="1" title="Descendre">▼</button>`;
   const del=id=>`<button class="danger mini" data-ldel="${esc(id)}">Supprimer</button>`;
-  let h=`<div class="${custom?'warn':'ok'}" style="margin-top:0">${custom?'<b>Structure personnalisée</b> : l\'ordre des catégories et des rubriques ci-dessus ne modifie plus la présentation du compte de résultat (une rubrique ajoutée ou changée de catégorie est placée après la dernière rubrique de sa catégorie et ajoutée aux cumuls qui comprennent toutes les autres rubriques de cette catégorie).':'<b>Structure par défaut</b> : elle suit l\'ordre des catégories et des rubriques ci-dessus. Toute modification ci-dessous crée une structure personnalisée.'}</div>`;
+  const {ruleN,nUsed}=parCounts();
+  let h=`<div class="${custom?'warn':'ok'}" style="margin-top:0">${custom?'<b>Structure personnalisée.</b> Une rubrique ajoutée ou changée de catégorie est placée après la dernière rubrique de sa catégorie et ajoutée aux cumuls qui comprennent toutes les autres rubriques de cette catégorie.':'<b>Structure d\'origine</b> (présentation par défaut). Tout déplacement ou toute modification de cumul, de titre ou d\'espace la personnalise ; le bouton « Rétablir la structure par défaut » la restaure.'}</div>`;
   if(ctl.tg&&ctl.miss.length) h+=`<div class="warn"><b>Contrôle :</b> la ligne « ${esc(ctl.tg.l)} » ne correspond pas à produits − charges pour ${ctl.miss.length} rubrique(s) : ${ctl.miss.map(m=>`${esc(m.r.c+' – '+m.r.l)} (attendu ${m.exp>0?'+':'−'}, retenu ${m.eff>0?'+'+m.eff:m.eff<0?'−'+(-m.eff):'absent'}${m.imp!=null&&Math.abs(m.imp)>=0.5?', incidence N '+sgn(m.imp):''})`).join(' ; ')}. Revoyez ses composantes.</div>`;
   else if(!ctl.tg) h+='<div class="warn"><b>Contrôle :</b> aucune ligne de cumul de type « Résultat » dans la structure.</div>';
-  h+='<table class="t par lay"><tr><th style="width:92px">Ordre</th><th class="l" style="width:90px">Type</th><th class="l">Libellé</th><th class="l">Composition / format</th><th></th></tr>';
+  h+='<table class="t par lay"><tr><th style="width:92px">Ordre</th><th class="l" style="width:90px">Type</th><th class="l">Libellé</th><th class="l">Catégorie / composition / format</th><th title="Comptes imputés sur les exercices chargés">Comptes</th><th>Règles</th><th></th></tr>';
   P.layout.forEach(x=>{ const id=esc(x.id);
     if(x.t==='rub'){ const r=P.rub[x.c]; if(!r) return;
-      h+=`<tr data-li="${id}"><td>${mv(x.id)}</td><td class="l"><span class="ltag rub">RUBRIQUE</span></td><td class="l">${esc(r.c)} – ${esc(r.l)}</td><td class="l muted">${esc(CAT_LBL[r.cat])} (${CAT_CH[r.cat]?'charge':'produit'})</td><td class="muted" title="Supprimer la rubrique dans le tableau « Rubriques du compte de résultat »">—</td></tr>`; }
+      const lk=LOCK_CAT.has(r.c), rc=esc(r.c);
+      h+=`<tr data-li="${id}"><td>${mv(x.id)}</td><td class="l"><span class="ltag rub">RUBRIQUE</span></td><td class="l"><span class="rcode">${rc}</span><input type="text" data-yl="${rc}" value="${esc(r.l)}" style="width:calc(100% - 40px);min-width:200px"></td>
+        <td class="l">${lk?`<span class="muted" title="Traitement du dirigeant inchangé">${esc(CAT_LBL[r.cat])} (verrouillé)</span>`:`<select data-yc="${rc}" style="max-width:330px">${P.cats.map(([k,l])=>`<option value="${k}" ${k===r.cat?'selected':''}>${esc(l)} (${CAT_CH[k]?'charge':'produit'})</option>`).join('')}</select>`}</td>
+        <td>${NOMAP.has(r.c)?'<span class="muted" title="Saisie par exercice en 2. Import FEC">saisie</span>':nUsed(r.c)}</td><td>${ruleN[r.c]||''}</td><td>${lk?'':`<button class="danger mini" data-ydel="${rc}">Supprimer</button>`}</td></tr>`; }
     else if(x.t==='cum'){ const op=openComp.has(x.id);
       h+=`<tr data-li="${id}" class="k-cum"><td>${mv(x.id)}</td><td class="l"><span class="ltag cum">CUMUL</span></td><td class="l"><input type="text" data-ll="${id}" value="${esc(x.l)}" style="width:100%;min-width:240px;font-weight:700"></td>
-        <td class="l"><select data-lst="${id}"><option value="tot" ${x.st!=='res'?'selected':''}>Sous-total</option><option value="res" ${x.st==='res'?'selected':''}>Résultat</option></select> <button class="mini" data-lcomp="${id}">${op?'Masquer':'Composantes'} (${x.comp.length})</button> <span class="muted">${esc(x.comp.slice(0,4).map(([r,s])=>(s<0?'− ':'+ ')+layCompLbl(r)).join(' '))}${x.comp.length>4?' …':''}</span></td><td>${del(x.id)}</td></tr>`;
+        <td class="l" colspan="3"><select data-lst="${id}"><option value="tot" ${x.st!=='res'?'selected':''}>Sous-total</option><option value="res" ${x.st==='res'?'selected':''}>Résultat</option></select> <button class="mini" data-lcomp="${id}">${op?'Masquer':'Composantes'} (${x.comp.length})</button> <span class="muted">${esc(x.comp.slice(0,4).map(([r,s])=>(s<0?'− ':'+ ')+layCompLbl(r)).join(' '))}${x.comp.length>4?' …':''}</span></td><td>${del(x.id)}</td></tr>`;
       if(op){ const cm=new Map(x.comp);
         const opts=P.layout.filter(y=>(y.t==='rub'&&P.rub[y.c])||(y.t==='cum'&&y.id!==x.id)).map(y=>{ const ref=y.t==='rub'?'r:'+y.c:'k:'+y.id, s=cm.get(ref), cyc=y.t==='cum'&&layWouldCycle(x.id,ref);
           return `<label${cyc?' style="opacity:.4" title="Référence circulaire"':''}><input type="checkbox" data-cc="${id}" data-ref="${esc(ref)}" ${s?'checked':''} ${cyc?'disabled':''}><select data-cs="${id}" data-ref="${esc(ref)}"><option value="1" ${s!==-1?'selected':''}>+</option><option value="-1" ${s===-1?'selected':''}>−</option></select>${y.t==='cum'?'<b>Σ '+esc(y.l)+'</b>':esc(P.rub[y.c].l)}</label>`; }).join('');
-        h+=`<tr class="k-comp"><td></td><td colspan="4"><div class="comp">${opts}</div><div class="muted" style="margin-top:4px">Valeurs naturelles (produits et charges positifs) : ex. Résultat = + produits − charges ; Charges d'exploitation = + chaque rubrique de charges.</div></td></tr>`; } }
-    else if(x.t==='ttl') h+=`<tr data-li="${id}" class="k-ttl"><td>${mv(x.id)}</td><td class="l"><span class="ltag ttl">TITRE</span></td><td class="l"><input type="text" data-ll="${id}" value="${esc(x.l)}" style="width:100%;min-width:240px"></td><td></td><td>${del(x.id)}</td></tr>`;
-    else if(x.t==='blank') h+=`<tr data-li="${id}"><td>${mv(x.id)}</td><td class="l"><span class="ltag blank">ESPACE</span></td><td class="l muted">(ligne vide : PDF du compte de résultat)</td><td class="l"><select data-lsz="${id}"><option value="1" ${x.sz!==0.5?'selected':''}>Espace simple</option><option value="0.5" ${x.sz===0.5?'selected':''}>Demi-espace</option></select></td><td>${del(x.id)}</td></tr>`;
-    else h+=`<tr data-li="${id}" class="k-cum"><td>${mv(x.id)}</td><td class="l"><span class="ltag fix">CALCULÉ</span></td><td class="l">Charges d'exploitation fixes <span class="muted">(non cochées « Ch. var. »)</span></td><td></td><td>${del(x.id)}</td></tr>`; });
-  box.innerHTML=h+'</table>'+`<div class="row" style="margin-top:10px"><input type="text" id="newLayLbl" placeholder="Libellé de la nouvelle ligne" style="min-width:260px"><button class="mini" id="layAddCum">+ Cumul</button><button class="mini" id="layAddTtl">+ Titre</button><button class="mini" id="layAddBlank">+ Espace</button>${P.layout.some(x=>x.t==='fix')?'':'<button class="mini" id="layAddFix">+ Charges d\'exploitation fixes</button>'}<span class="muted">La ligne est ajoutée en fin de structure : faites-la glisser à l'emplacement voulu. Les rubriques s'ajoutent dans le tableau « Rubriques du compte de résultat ».</span><span style="flex:1"></span><button class="danger" id="layDef" ${custom?'':'disabled'}>Rétablir la structure par défaut</button></div>`;
+        h+=`<tr class="k-comp"><td></td><td colspan="6"><div class="comp">${opts}</div><div class="muted" style="margin-top:4px">Valeurs naturelles (produits et charges positifs) : ex. Résultat = + produits − charges ; Charges d'exploitation = + chaque rubrique de charges.</div></td></tr>`; } }
+    else if(x.t==='ttl') h+=`<tr data-li="${id}" class="k-ttl"><td>${mv(x.id)}</td><td class="l"><span class="ltag ttl">TITRE</span></td><td class="l"><input type="text" data-ll="${id}" value="${esc(x.l)}" style="width:100%;min-width:240px"></td><td colspan="3"></td><td>${del(x.id)}</td></tr>`;
+    else if(x.t==='blank') h+=`<tr data-li="${id}"><td>${mv(x.id)}</td><td class="l"><span class="ltag blank">ESPACE</span></td><td class="l muted">(ligne vide : PDF du compte de résultat)</td><td class="l" colspan="3"><select data-lsz="${id}"><option value="1" ${x.sz!==0.5?'selected':''}>Espace simple</option><option value="0.5" ${x.sz===0.5?'selected':''}>Demi-espace</option></select></td><td>${del(x.id)}</td></tr>`;
+    else h+=`<tr data-li="${id}" class="k-cum"><td>${mv(x.id)}</td><td class="l"><span class="ltag fix">CALCULÉ</span></td><td class="l">Charges d'exploitation fixes <span class="muted">(non cochées « Ch. var. »)</span></td><td colspan="3"></td><td>${del(x.id)}</td></tr>`; });
+  box.innerHTML=h+'</table>'+`<div class="row" style="margin-top:10px"><input type="text" id="newLayLbl" placeholder="Libellé de la nouvelle ligne" style="min-width:260px"><select id="newLayCat" title="Catégorie de la nouvelle rubrique" style="max-width:300px">${P.cats.map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select><button class="mini" id="layAddRub">+ Rubrique</button><button class="mini" id="layAddCum">+ Cumul</button><button class="mini" id="layAddTtl">+ Titre</button><button class="mini" id="layAddBlank">+ Espace</button>${P.layout.some(x=>x.t==='fix')?'':'<button class="mini" id="layAddFix">+ Charges d\'exploitation fixes</button>'}<span class="muted">Une rubrique est placée après la dernière rubrique de sa catégorie ; les autres lignes sont ajoutées en fin de structure : faites-les glisser à l'emplacement voulu.</span><span style="flex:1"></span><button class="danger" id="layDef" ${custom?'':'disabled'}>Rétablir la structure par défaut</button></div>`;
   const L=id=>layCustom().find(x=>x.id===id);
   box.querySelectorAll('[data-ll]').forEach(el=>el.onchange=()=>{ const v=el.value.trim(); const x=L(el.dataset.ll); if(!x) return; if(x.t==='cum'&&!v){ el.value=x.l; return; } x.l=v; planChanged(); });
+  const rubOf=c=>D.plan.rub.find(r=>r.c===c);
+  box.querySelectorAll('[data-yl]').forEach(el=>el.onchange=()=>{ const r=rubOf(el.dataset.yl), v=el.value.trim(); if(!v){ el.value=r.l; return; } if(v===r.l) return; r.l=v; planChanged(); });
+  box.querySelectorAll('[data-yc]').forEach(el=>el.onchange=()=>{ const r=rubOf(el.dataset.yc), a=D.plan.rub; a.splice(a.indexOf(r),1); r.cat=el.value; a.push(r); layPlaceRub(r.c); planChanged(); });
+  box.querySelectorAll('[data-ydel]').forEach(el=>el.onclick=()=>{ const c=el.dataset.ydel, r=rubOf(c), u=usage(c);
+    if(!confirm(`Supprimer la rubrique « ${c} – ${r.l} » ?`+(u.ru||u.ov?`\n${u.ru} règle(s) d'imputation et ${u.ov} imputation(s) forcée(s) la visant seront supprimées ; les comptes concernés repasseront en imputation automatique.`:''))) return;
+    D.plan.rub=D.plan.rub.filter(x=>x!==r); dropTarget(c); planChanged(); });
+  $('#layAddRub').onclick=()=>{ const el=$('#newLayLbl'), v=el.value.trim(); if(!v){ el.focus(); return; } const c=nextRubCode(); D.plan.rub.push({c,l:v,cat:$('#newLayCat').value}); layPlaceRub(c); el.value='';
+    planChanged(); setTimeout(()=>{ const tr=box.querySelector(`[data-yl="${CSS.escape(c)}"]`); if(tr) tr.closest('tr').scrollIntoView({block:'center'}); },60); };
   box.querySelectorAll('[data-lst]').forEach(el=>el.onchange=()=>{ L(el.dataset.lst).st=el.value; planChanged(); });
   box.querySelectorAll('[data-lsz]').forEach(el=>el.onchange=()=>{ L(el.dataset.lsz).sz=+el.value; planChanged(); });
   box.querySelectorAll('[data-lcomp]').forEach(el=>el.onclick=()=>{ const id=el.dataset.lcomp; openComp.has(id)?openComp.delete(id):openComp.add(id); renderLayout(); });
@@ -1041,28 +1053,13 @@ function initLayDrag(box){ const tbl=box.querySelector('table'); if(!tbl) return
   tbl.addEventListener('drop',e=>{ e.preventDefault(); clear(); if(!src||!tgt) return; const a=layCustom(), x=a.find(y=>y.id===src.dataset.li), y=a.find(z=>z.id===tgt.dataset.li); if(!x||!y) return;
     a.splice(a.indexOf(x),1); a.splice(a.indexOf(y)+(after?1:0),0,x); planChanged(); });
   tbl.addEventListener('dragend',()=>{ clear(); if(src){ src.classList.remove('dragging'); src.removeAttribute('draggable'); } src=null; tgt=null; }); }
+/* Comptes imputés (exercices chargés) et règles d'imputation par rubrique / poste */
+function parCounts(){ const used={}; SLOTS.forEach(s=>{const c=compute(s); if(!c) return; for(const k in c.accRows){ const u=used[k]||(used[k]=new Set()); c.accRows[k].forEach(o=>u.add(o.num)); }});
+  const ruleN={}; D.plan.rules.forEach(r=>ruleN[r[1]]=(ruleN[r[1]]||0)+1); return {ruleN,nUsed:c=>used[c]?used[c].size:0}; }
 function usage(c){ let ov=0; for(const n in D.overrides) if(D.overrides[n]===c) ov++; return {ov,ru:D.plan.rules.filter(r=>r[1]===c).length}; }
 function renderParam(){
   $('#parDos').textContent=dosLabel({name:D.company.name});
-  const P=pl(); const used={}; SLOTS.forEach(s=>{const c=compute(s); if(!c) return; for(const k in c.accRows){ const u=used[k]||(used[k]=new Set()); c.accRows[k].forEach(o=>u.add(o.num)); }});
-  const ruleN={}; D.plan.rules.forEach(r=>ruleN[r[1]]=(ruleN[r[1]]||0)+1);
-  const nUsed=c=>used[c]?used[c].size:0;
-  // Rubriques
-  let h='<table class="t par"><tr><th style="width:92px">Ordre</th><th>Code</th><th style="text-align:left">Libellé</th><th style="text-align:left">Catégorie</th><th title="Comptes imputés sur les exercices chargés">Comptes imputés</th><th>Règles</th><th></th></tr>';
-  const grpOf=k=>k===CAT_FIX?'fix':CAT_CH[k]?'c':'p';
-  const ordK=P.cats.map(c=>c[0]);
-  P.cats.forEach(([k,l],ci)=>{ const codes=P.byCat[k]||[], g=grpOf(k), fx=g==='fix';
-    if(!ci||grpOf(ordK[ci-1])!==g) h+=`<tr><td class="l" colspan="7" style="font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--mut);background:#fff;padding-top:12px">${g==='p'?'Produits':g==='c'?'Charges':'Impôt (toujours en fin de compte de résultat)'}</td></tr>`;
-    const prv=ordK[ci-1], nxt=ordK[ci+1];
-    h+=`<tr class="cath" data-dz="${k}" data-pos="start" ${fx?'':`data-dg="cat" data-c="${k}" data-grp="${g}" title="Cliquer-glisser l'en-tête pour déplacer la catégorie et ses rubriques"`}><td style="background:#FAFAFA">${fx?'<span class="muted" title="Position fixe">🔒</span>':`<span class="grip">⠿</span><button class="mini" data-cmv="${k}" data-d="-1" title="Monter la catégorie" ${prv&&grpOf(prv)===g?'':'disabled'}>▲</button> <button class="mini" data-cmv="${k}" data-d="1" title="Descendre la catégorie" ${nxt&&grpOf(nxt)===g?'':'disabled'}>▼</button>`}</td><td class="l" colspan="6" style="font-weight:700;color:var(--blue);background:#FAFAFA">${esc(l)} <span class="muted" style="font-weight:400">– ${CAT_CH[k]?'charges':'produits'}, ${codes.length} rubrique(s)</span></td></tr>`;
-    codes.forEach((c,i)=>{const r=P.rub[c], lk=LOCK_CAT.has(c);
-      h+=`<tr data-dg="rub" data-c="${esc(c)}" data-cat="${k}" title="Cliquer-glisser la ligne pour la déplacer"><td><span class="grip">⠿</span><button class="mini" data-rmv="${esc(c)}" data-d="-1" title="Monter" ${i?'':'disabled'}>▲</button> <button class="mini" data-rmv="${esc(c)}" data-d="1" title="Descendre" ${i<codes.length-1?'':'disabled'}>▼</button></td><td>${esc(c)}</td>
-       <td class="l"><input type="text" data-rl="${esc(c)}" value="${esc(r.l)}" style="width:100%;min-width:240px"></td>
-       <td class="l">${lk?`<span class="muted" title="Traitement du dirigeant inchangé">${esc(l)} (verrouillé)</span>`:`<select data-rc="${esc(c)}" style="max-width:330px">${P.cats.map(([x,y])=>`<option value="${x}" ${x===k?'selected':''}>${esc(y)}</option>`).join('')}</select>`}</td>
-       <td>${NOMAP.has(c)?'<span class="muted">saisie en 2. Import FEC</span>':nUsed(c)}</td><td>${ruleN[c]||''}</td><td>${lk?'':`<button class="danger mini" data-rdel="${esc(c)}">Supprimer</button>`}</td></tr>`;});
-    h+=`<tr data-dz="${k}" data-pos="end"><td></td><td></td><td class="l" colspan="5"><input type="text" data-radd="${k}" placeholder="Nouvelle rubrique – ${esc(l)}" style="min-width:240px"> <button class="mini" data-raddb="${k}">+ Ajouter</button></td></tr>`;
-  });
-  $('#parRub').innerHTML=h+'</table>';
+  const {ruleN,nUsed}=parCounts();
   // Postes du bilan
   const tOpts=t=>Object.entries(BTYPES).map(([x,y])=>`<option value="${x}" ${x===t?'selected':''}>${esc(y)}</option>`).join('');
   let b='<table class="t par"><tr><th style="width:92px">Ordre</th><th>Code</th><th style="text-align:left">Libellé</th><th style="text-align:left">Traitement au bilan</th><th>Comptes imputés</th><th>Règles</th><th></th></tr>';
@@ -1078,19 +1075,7 @@ function renderParam(){
   g+=`<tr><td><input type="text" id="parRuleP" placeholder="Préfixe" style="width:110px" inputmode="numeric"></td><td class="l"><select id="parRuleT" style="max-width:420px">${tgt}</select></td><td><button class="mini" id="parRuleAdd">+ Ajouter</button></td></tr>`;
   $('#parRules').innerHTML=g+'</table>';
   document.querySelectorAll('select[data-pt]').forEach(el=>el.value=D.plan.rules[+el.dataset.pt][1]);
-  const rubOf=c=>D.plan.rub.find(r=>r.c===c), bilOf=c=>D.plan.bil.find(x=>x.c===c);
-  // Événements – rubriques
-  document.querySelectorAll('[data-rl]').forEach(el=>el.onchange=()=>{const r=rubOf(el.dataset.rl), v=el.value.trim(); if(!v){el.value=r.l;return;} if(v===r.l) return; r.l=v; planChanged();});
-  document.querySelectorAll('[data-rc]').forEach(el=>el.onchange=()=>{const r=rubOf(el.dataset.rc); const a=D.plan.rub; a.splice(a.indexOf(r),1); r.cat=el.value; a.push(r); layPlaceRub(r.c); planChanged();});
-  document.querySelectorAll('[data-cmv]').forEach(el=>el.onclick=()=>{const k=el.dataset.cmv; moveIn(D.plan.cats,k,+el.dataset.d,x=>x!==CAT_FIX&&CAT_CH[x]===CAT_CH[k]); planChanged();});
-  const rco=$('#parCatDef'); if(rco) rco.onclick=()=>{ if(!confirm("Rétablir l'ordre d'origine des catégories du compte de résultat ?\n(L'ordre des rubriques au sein de chaque catégorie est conservé.)")) return; D.plan.cats=normCats(); planChanged(); };
-  document.querySelectorAll('[data-rmv]').forEach(el=>el.onclick=()=>{const r=rubOf(el.dataset.rmv); moveIn(D.plan.rub,r,+el.dataset.d,x=>x.cat===r.cat); planChanged();});
-  document.querySelectorAll('[data-rdel]').forEach(el=>el.onclick=()=>{const c=el.dataset.rdel, r=rubOf(c), u=usage(c);
-    if(!confirm(`Supprimer la rubrique « ${c} – ${r.l} » ?`+(u.ru||u.ov?`\n${u.ru} règle(s) d'imputation et ${u.ov} imputation(s) forcée(s) la visant seront supprimées ; les comptes concernés repasseront en imputation automatique.`:''))) return;
-    D.plan.rub=D.plan.rub.filter(x=>x!==r); dropTarget(c); planChanged();});
-  const addRub=k=>{const el=document.querySelector(`[data-radd="${k}"]`), v=el.value.trim(); if(!v){el.focus();return;} const c=nextRubCode(); D.plan.rub.push({c,l:v,cat:k}); layPlaceRub(c); planChanged();};
-  document.querySelectorAll('[data-raddb]').forEach(el=>el.onclick=()=>addRub(el.dataset.raddb));
-  document.querySelectorAll('[data-radd]').forEach(el=>el.onkeydown=e=>{if(e.key==='Enter') addRub(el.dataset.radd);});
+  const bilOf=c=>D.plan.bil.find(x=>x.c===c);
   // Événements – bilan
   document.querySelectorAll('[data-bl]').forEach(el=>el.onchange=()=>{const x=bilOf(el.dataset.bl), v=el.value.trim(); if(!v){el.value=x.l;return;} if(v===x.l) return; x.l=v; planChanged();});
   document.querySelectorAll('[data-bt]').forEach(el=>el.onchange=()=>{bilOf(el.dataset.bt).t=el.value; planChanged();});
@@ -1106,7 +1091,7 @@ function renderParam(){
   document.querySelectorAll('[data-pdel]').forEach(el=>el.onclick=()=>{const i=+el.dataset.pdel; if(!confirm(`Supprimer la règle « ${D.plan.rules[i][0]} » ?`)) return; D.plan.rules.splice(i,1); planChanged();});
   $('#parRuleAdd').onclick=()=>{const p=$('#parRuleP').value.trim(); if(!okP(p,-1)) return; D.plan.rules.push([p,$('#parRuleT').value]); planChanged();};
   $('#parRuleP').onkeydown=e=>{if(e.key==='Enter') $('#parRuleAdd').click();};
-  initParDrag($('#parRub')); initParDrag($('#parBil'));
+  initParDrag($('#parBil'));
   renderLayout(); testRule();
 }
 /* Glisser-déposer des lignes du paramétrage (rubriques et postes du bilan) */
