@@ -291,3 +291,7 @@ table.t.tres{margin:8px 0}
 .slide .tws{height:100%;align-items:center}
 .slide .tw .twl{max-height:none;font-size:12.5px}
 .lay .rcode{display:inline-block;width:34px;color:var(--mut);font-size:12px}
+.tacc{flex:1;min-width:260px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.tacc .tsum{flex-basis:100%}
+.tacl{grid-template-columns:1fr!important}
+.comp label[hidden]{display:none}
