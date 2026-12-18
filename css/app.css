@@ -295,3 +295,11 @@ table.t.tres{margin:8px 0}
 .tacc .tsum{flex-basis:100%}
 .tacl{grid-template-columns:1fr!important}
 .comp label[hidden]{display:none}
+.tterm .tpri{width:58px;font-weight:700;color:var(--blue)}.tterm .tpri0{width:58px;flex:none}
+.tterm{flex-wrap:nowrap}
+.tterm .top,.tterm .top0{width:112px;flex:none}
+.tterm select[data-tf="t"]{flex:none;width:112px}
+.tterm select[data-tf="ref"]{flex:1 1 160px;min-width:0;max-width:none!important}
+.tterm .tsum,.tterm .tacc{flex:1 1 160px;min-width:0}
+.tterm .tc{flex:none}
+.tterm button{flex:none}

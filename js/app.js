@@ -734,15 +734,22 @@ function termVal(c,x){ if(x.t==='c') return +x.v||0; if(x.t==='a'){ let v=0; x.r
 function termLbl(x){ if(x.t==='c') return (+x.v||0).toLocaleString('fr-FR',{maximumFractionDigits:6}); if(x.t==='r') return refLbl('r:'+x.ref); if(x.t==='k') return refLbl('k:'+x.ref);
   if(x.t==='i'){ const f=indList().find(y=>y[0]===x.ref); return f?f[1]:'indicateur inconnu'; }
   if(x.t==='a'){ const ix=accIndex(); return x.refs.length===1?accLbl(x,x.refs[0],ix):x.refs.length?'Comptes ('+x.refs.map(n=>accLbl(x,n,ix)).join(' + ')+')':'Comptes (aucun)'; } return x.refs.length?'Somme ('+x.refs.map(refLbl).join(' + ')+')':'Somme (vide)'; }
-function tileCalc(t,c){ if(!c) return null; let v=null; const parts=[];
-  for(let i=0;i<t.terms.length;i++){ const x=t.terms[i], y=termVal(c,x); parts.push(y); if(y==null) return {v:null,err:'Référence introuvable : '+termLbl(x),parts};
-    if(!i){ v=y; continue; } const o=x.op; if(o==='+') v+=y; else if(o==='-') v-=y; else if(o==='*') v*=y; else { if(!y) return {v:null,err:'Division par zéro',parts}; v/=y; } }
-  return {v:t.terms.length?v:null,err:t.terms.length?'':'Aucune opération',parts}; }
+/* Ordre des opérations : chaque opération porte une priorité (1 = effectuée en premier) ; à priorité égale, de gauche à droite.
+   Ex. A (1)+ B (2)÷ C (1)+ D = (A + B) ÷ (C + D). Une tuile sans priorité (ancienne version) est calculée de gauche à droite (priorités 1, 2, 3…). */
+const termPri=(x,i)=>Math.max(1,Math.round(+x.p)||i);
+function tileReduce(t,vals,comb){ const V=vals.slice(), O=t.terms.slice(1).map((x,i)=>({op:x.op,p:termPri(x,i+1)}));
+  [...new Set(O.map(o=>o.p))].sort((a,b)=>a-b).forEach(lv=>{ let i=0; while(i<O.length){ if(O[i].p!==lv){ i++; continue; } V[i]=comb(V[i],O[i].op,V[i+1]); V.splice(i+1,1); O.splice(i,1); } });
+  return V[0]; }
+function tileCalc(t,c){ if(!c) return null; const parts=[];
+  for(const x of t.terms){ const y=termVal(c,x); parts.push(y); if(y==null) return {v:null,err:'Référence introuvable : '+termLbl(x),parts}; }
+  if(!t.terms.length) return {v:null,err:'Aucune opération',parts}; let div0=false;
+  const v=tileReduce(t,parts,(a,o,b)=>{ if(a==null||b==null) return null; if(o==='+') return a+b; if(o==='-') return a-b; if(o==='*') return a*b; if(!b){ div0=true; return null; } return a/b; });
+  return div0?{v:null,err:'Division par zéro',parts}:{v,err:'',parts}; }
 function tileFmt(f,v){ if(v==null||!isFinite(v)) return '–'; if(f==='pct') return pct(v); if(f==='eur') return eur(v); if(f==='days') return Math.round(v).toLocaleString('fr-FR')+' j'; return v.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function tileVar(f,a,b){ if(a==null||b==null) return ''; if(f==='pct') return pts(a-b); const d=a-b; return (d>0?'+':d<0?'−':'')+tileFmt(f,Math.abs(d)).replace(/^-/,'')+(b?' ('+(d>0?'+':'')+pct(d/Math.abs(b))+')':''); }
-function tileFormula(t){ let s='', add=false;
-  t.terms.forEach((x,i)=>{ const l='['+termLbl(x)+']'; if(!i){ s=l; add=false; return; } const md=x.op==='*'||x.op==='/'; if(md&&add) s='('+s+')'; s+=' '+TOPS_S[x.op]+' '+l; add=!md; });
-  return s||'—'; }
+function tileFormula(t){ if(!t.terms.length) return '—'; // parenthèses selon l'ordre réel des opérations
+  const r=tileReduce(t,t.terms.map(x=>({s:'['+termLbl(x)+']',g:false})),(a,o,b)=>({s:'('+a.s+' '+TOPS_S[o]+' '+b.s+')',g:true}));
+  return r.g?r.s.slice(1,-1):r.s; }
 const tileSlots=()=>['N','N1','N2'].filter(s=>exOf(s));
 function tileChartType(t){ if(t.chart!=='auto') return t.chart; return t.terms.some(x=>(x.t==='sum'||x.t==='a')&&x.refs.length>=2)?'weights':'years'; }
 /* Composantes pondérables : 1re somme (ou 1re sélection de comptes) d'au moins 2 éléments, sinon chaîne additive en tête du calcul */
@@ -787,7 +794,7 @@ const TILE_PRESETS={
   marge:{l:'Marge commerciale : total CA − achats',t:{title:'Marge commerciale',terms:[{t:'k',ref:'d_ca'},{op:'-',t:'i',ref:'sig:ach'}],fmt:'eur',chart:'comp'}},
   tmarge:{l:'Taux de marge commerciale : (total CA − achats) ÷ total CA',t:{title:'Taux de marge commerciale',terms:[{t:'k',ref:'d_ca'},{op:'-',t:'i',ref:'sig:ach'},{op:'/',t:'k',ref:'d_ca'}],fmt:'pct',chart:'years'}},
   endet:{l:'Endettement : emprunts / capitaux propres',t:{title:"Taux d'endettement",terms:[{t:'i',ref:'B:empOnly'},{op:'/',t:'i',ref:'B:cp'}],fmt:'pct',chart:'comp'}}};
-function normTerm(x,i){ if(!x||typeof x!=='object'||!TTYPES[x.t]) return null; const o={t:x.t}; if(i) o.op=TOPS[x.op]?x.op:'+';
+function normTerm(x,i){ if(!x||typeof x!=='object'||!TTYPES[x.t]) return null; const o={t:x.t}; if(i){ o.op=TOPS[x.op]?x.op:'+'; const pv=Math.round(+x.p); o.p=pv>=1&&pv<=TERM_MAX?pv:Math.min(i,TERM_MAX); }
   if(x.t==='c'){ const v=+x.v; o.v=isFinite(v)?v:0; }
   else if(x.t==='a'){ o.refs=Array.isArray(x.refs)?[...new Set(x.refs.filter(r=>typeof r==='string'&&/^[A-Za-z0-9]{1,30}$/.test(r)))].slice(0,300):[]; o.num=x.num!==false; o.lib=x.lib!==false; }
   else if(x.t==='sum') o.refs=Array.isArray(x.refs)?[...new Set(x.refs.filter(r=>typeof r==='string'&&/^[rk]:[A-Za-z0-9_\-]{1,40}$/.test(r)))].slice(0,200):[];
@@ -795,7 +802,7 @@ function normTerm(x,i){ if(!x||typeof x!=='object'||!TTYPES[x.t]) return null; c
   return o; }
 function normTiles(a){ if(!Array.isArray(a)) return []; const ids=new Set(), out=[];
   a.slice(0,TILE_MAX).forEach(t=>{ if(!t||typeof t!=='object') return; let id=String(t.id??''); if(!/^[a-z0-9]{4,24}$/i.test(id)||ids.has(id)) id=newId(); ids.add(id);
-    const terms=(Array.isArray(t.terms)?t.terms:[]).slice(0,TERM_MAX).map((x,i)=>normTerm(x,i)).filter(Boolean); if(terms[0]) delete terms[0].op; terms.forEach((x,i)=>{ if(i&&!x.op) x.op='+'; });
+    const terms=(Array.isArray(t.terms)?t.terms:[]).slice(0,TERM_MAX).map((x,i)=>normTerm(x,i)).filter(Boolean); if(terms[0]){ delete terms[0].op; delete terms[0].p; } terms.forEach((x,i)=>{ if(i&&!x.op) x.op='+'; if(i&&!x.p) x.p=Math.min(i,TERM_MAX); });
     out.push({id,title:String(t.title??'').replace(/[\u0000-\u001F]/g,' ').slice(0,200),terms,fmt:TFMT[t.fmt]?t.fmt:'pct',chart:TCHART[t.chart]?t.chart:'auto',comment:String(t.comment??'').slice(0,5000)}); });
   return out; }
 function tileRefOpts(sel,kind){ const P=pl();
@@ -817,10 +824,11 @@ function tileTermHtml(t,x,i){ const P=pl(), d=`data-ti="${i}"`;
       <div class="muted" style="margin-top:4px">Solde de chaque exercice : créditeur positif pour les classes 1 et 7, débiteur positif pour les autres classes (charges et actif).</div></details>
       <span class="muted">Légende :</span><label class="row muted"><input type="checkbox" ${d} data-tf="num" ${x.num!==false?'checked':''}> numéro</label><label class="row muted"><input type="checkbox" ${d} data-tf="lib" ${x.lib!==false?'checked':''}> libellé</label></div>`; }
   else ctl=`<select ${d} data-tf="ref" style="max-width:420px">${tileRefOpts(x.ref,x.t)}</select>`;
-  return `<div class="tterm">${i?`<select ${d} data-tf="op" class="top">${Object.entries(TOPS).map(([k,l])=>`<option value="${k}" ${x.op===k?'selected':''}>${TOPS_S[k]} ${l}</option>`).join('')}</select>`:'<span class="top0">=</span>'}<select ${d} data-tf="t">${Object.entries(TTYPES).map(([k,l])=>`<option value="${k}" ${x.t===k?'selected':''}>${l}</option>`).join('')}</select>${ctl}<button class="mini danger" ${d} data-tdel="1" title="Retirer l'opération">✕</button></div>`; }
+  const np=Math.max(t.terms.length-1,termPri(x,i)), pri=i?`<select ${d} data-tf="p" class="tpri" title="Ordre de priorité : les opérations (1) sont effectuées en premier, puis (2), etc. ; à priorité égale, de gauche à droite">${Array.from({length:np},(_,k)=>`<option value="${k+1}" ${termPri(x,i)===k+1?'selected':''}>(${k+1})</option>`).join('')}</select>`:'';
+  return `<div class="tterm">${pri}${i?`<select ${d} data-tf="op" class="top">${Object.entries(TOPS).map(([k,l])=>`<option value="${k}" ${x.op===k?'selected':''}>${TOPS_S[k]} ${l}</option>`).join('')}</select>`:'<span class="tpri0"></span><span class="top0">=</span>'}<select ${d} data-tf="t">${Object.entries(TTYPES).map(([k,l])=>`<option value="${k}" ${x.t===k?'selected':''}>${l}</option>`).join('')}</select>${ctl}<button class="mini danger" ${d} data-tdel="1" title="Retirer l'opération">✕</button></div>`; }
 function tileHtml(t,idx,n){ const ss=tileSlots(), R=ss.map(s=>({s,r:tileCalc(t,compute(s))})), err=R.find(x=>x.r&&x.r.err);
   return `<div class="card tile" data-tile="${esc(t.id)}"><div class="row"><input type="text" class="ttl" data-tf="title" value="${esc(t.title)}" placeholder="Titre de la tuile"><button class="mini" data-tmv="-1" ${idx?'':'disabled'} title="Monter">▲</button><button class="mini" data-tmv="1" ${idx<n-1?'':'disabled'} title="Descendre">▼</button><button class="mini" data-tdup="1">Dupliquer</button><button class="mini danger" data-tdelt="1">Supprimer</button></div>
-   <div class="tcalc"><h3>Calcul <span class="muted" style="font-weight:400">(enchaîné de gauche à droite)</span></h3>${t.terms.map((x,i)=>tileTermHtml(t,x,i)).join('')}<button class="mini" data-tadd="1">+ Ajouter une opération</button>
+   <div class="tcalc"><h3>Calcul <span class="muted" style="font-weight:400">(priorité (1) effectuée en premier, puis (2)… ; à priorité égale, de gauche à droite)</span></h3>${t.terms.map((x,i)=>tileTermHtml(t,x,i)).join('')}<button class="mini" data-tadd="1">+ Ajouter une opération</button>
    <div class="row" style="margin-top:8px"><label class="row muted">Format <select data-tf="fmt">${Object.entries(TFMT).map(([k,l])=>`<option value="${k}" ${t.fmt===k?'selected':''}>${l}</option>`).join('')}</select></label><label class="row muted">Graphique <select data-tf="chart">${Object.entries(TCHART).map(([k,l])=>`<option value="${k}" ${t.chart===k?'selected':''}>${l}${k==='auto'?' ('+TCHART[tileChartType(Object.assign({},t,{chart:'auto'}))].toLowerCase()+')':''}</option>`).join('')}</select></label></div>
    <div class="tform muted">${esc(tileFormula(t))}</div></div>
    ${ss.length?`<table class="t tres"><tr><th>Exercice</th>${R.map(x=>`<th>${SLOTLBL[x.s]} (${esc(yearLbl(x.s))})</th>`).join('')}${R.length>1?'<th>Var. N/N-1</th>':''}</tr><tr><td>Résultat</td>${R.map(x=>`<td><b>${tileFmt(t.fmt,x.r.v)}</b></td>`).join('')}${R.length>1?`<td>${tileVar(t.fmt,R[0].r.v,R[1].r.v)||'–'}</td>`:''}</tr></table>`:'<p class="muted">Chargez au moins un FEC pour calculer la tuile.</p>'}
@@ -851,17 +859,18 @@ function ratiosEvents(){ const g=$('#tileGrid');
     else if(el.dataset.tas) return;
     else if(f==='num'||f==='lib') t.terms[i][f]=el.checked;
     else if(f==='op') t.terms[i].op=el.value;
+    else if(f==='p') t.terms[i].p=Math.max(1,Math.min(TERM_MAX,+el.value||1));
     else if(f==='ref') t.terms[i].ref=el.value;
     else if(f==='v'){ const v=parseNum(el.value); t.terms[i].v=v; }
-    else if(f==='t'){ const o=t.terms[i], ty=el.value, n={t:ty}; if(i) n.op=o.op||'+';
+    else if(f==='t'){ const o=t.terms[i], ty=el.value, n={t:ty}; if(i){ n.op=o.op||'+'; n.p=termPri(o,i); }
       if(ty==='c') n.v=ty===o.t?o.v:0; else if(ty==='a'){ n.refs=[]; n.num=true; n.lib=true; } else if(ty==='sum') n.refs=o.t==='r'?['r:'+o.ref]:o.t==='k'?['k:'+o.ref]:[];
       else if(ty==='r') n.ref=o.t==='sum'&&o.refs[0]&&o.refs[0].startsWith('r:')?o.refs[0].slice(2):(pl().byCat.CA||[])[0]||D.plan.rub[0].c;
       else if(ty==='k') n.ref=(pl().layout.find(x=>x.t==='cum')||{}).id||''; else n.ref='sig:ca';
       t.terms[i]=n; }
     save(); tileRefresh(t); });
   g.addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; const t=tileOf(b); if(!t) return; const T=D.tiles, i=T.indexOf(t);
-    if(b.dataset.tadd){ if(t.terms.length>=TERM_MAX) return alert(`${TERM_MAX} opérations au plus par tuile.`); t.terms.push(t.terms.length?{op:'/',t:'i',ref:'sig:ca'}:{t:'i',ref:'sig:ca'}); save(); tileRefresh(t); }
-    else if(b.dataset.tdel){ const k=+b.dataset.ti; t.terms.splice(k,1); if(t.terms[0]) delete t.terms[0].op; save(); tileRefresh(t); }
+    if(b.dataset.tadd){ if(t.terms.length>=TERM_MAX) return alert(`${TERM_MAX} opérations au plus par tuile.`); t.terms.push(t.terms.length?{op:'/',p:Math.min(TERM_MAX,Math.max(0,...t.terms.slice(1).map((x,k)=>termPri(x,k+1)))+1),t:'i',ref:'sig:ca'}:{t:'i',ref:'sig:ca'}); save(); tileRefresh(t); }
+    else if(b.dataset.tdel){ const k=+b.dataset.ti; t.terms.splice(k,1); if(t.terms[0]){ delete t.terms[0].op; delete t.terms[0].p; } save(); tileRefresh(t); }
     else if(b.dataset.tmv){ const j=i+(+b.dataset.tmv); if(j<0||j>=T.length) return; T[i]=T[j]; T[j]=t; save(); renderRatios(); }
     else if(b.dataset.tdup){ if(T.length>=TILE_MAX) return alert(`${TILE_MAX} tuiles au plus par dossier.`); const c=JSON.parse(JSON.stringify(t)); c.id=newId(); c.title=(t.title||'Ratio')+' (copie)'; T.splice(i+1,0,c); save(); renderRatios(); }
     else if(b.dataset.tdelt){ if(!confirm(`Supprimer la tuile « ${t.title||'sans titre'} » ?`)) return; T.splice(i,1); delete D.options.slides['tile:'+t.id]; save(); renderRatios(); } });
